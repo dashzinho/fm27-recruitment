@@ -3,65 +3,84 @@
 Reads your Football Manager 27 save and builds an interactive, offline HTML board: your starting XI on a pitch with 5 replacement targets per position, in two modes.
 
 - **Attributes**: profile similarity to the player being replaced, in-possession / out-of-possession role fit, CA/PA, age and nationality preference.
-- **Moneyball**: no attributes. Ranks on season stats (per-90 percentiles vs position peers, shrunk for small samples), stars, age and price.
+- **Moneyball**: ranks on this season's stats (per-90 percentiles against players of the same kind of position, shrunk for small samples), stars, age and value. It shows no attributes, but it is not free of hidden information: the stars are the save's hidden CA/PA, and only players within 40 CA of the starter are considered.
 
 Save parsing is done by [fmsave](https://github.com/rhiever/fmsave) (read-only, never modifies the save).
 
 ## Run
 
+Needs Python 3.12 or newer. With [uv](https://docs.astral.sh/uv/), which makes the project its own environment (`.venv`) and keeps it up to date:
+
 ```
-python fm27.py --open
+uv run fm27.py --open
 ```
 
-First run sets itself up (folders, `pip install fmsave pandas numpy scipy`, default `prefs.json`), parses the newest save in `Documents\Sports Interactive\Football Manager 27\games` (about 90 s) and builds `output/recruitment_board.html`. Later runs are update mode: if the save, the code and `prefs.json` are unchanged it prints "Up to date" instantly; a new save re-parses; a change to only prefs/code rebuilds from the cached data.
+Without uv: `pip install "fmsave>=0.23" numpy pandas scipy`, then `python fm27.py --open`.
+
+It reads the newest save in the game's `games` folder (Documents on Windows, Application Support on a Mac; set `save_dir` in `prefs.json` for any other place) and builds `output/recruitment_board.html`. Reading a 246 MB save took under two minutes and up to 1.5 GB of memory; it works on a copy and at low priority, so the game can stay open. If the save, the code and your preferences are unchanged it says "Up to date" at once; a change to only the preferences or code rebuilds from what was read before.
 
 Flags: `--force`, `--mode moneyball` (tab shown first), `--save <path>`, `--open`.
 
+**After a game update** fmsave may need a newer version to read your saves. The error then says so, with the command to run: `uv run --upgrade-package fmsave fm27.py`. Until then the last board stays, and answers in the terminal say they are stale.
+
 ## Preferences (`prefs.json`)
+
+Copy `prefs.example.json` to `prefs.json` and change what you want; what you leave out keeps its default. `prefs.json` is not tracked by git.
 
 | Key | Meaning |
 |---|---|
 | `formation` | 4-2-3-1, 4-3-3, 4-4-2 or 3-5-2 |
-| `max_age`, `max_value_m` | candidate filters (age, value in EUR millions) |
-| `preferred_nations`, `nation_bonus`, `strict_nationality` | nationality preference (ids -> names), ranking bonus or hard filter |
+| `max_age`, `max_value_m` | candidate filters (age, the game's valuation in EUR millions) |
+| `preferred_nations`, `nation_bonus`, `strict_nationality` | nationality preference (ids -> names, e.g. `{"162": "Portugal"}`; ids are in `NATIONS` in `app/fm27_report.py`), ranking bonus or hard filter |
 | `oop_weight` | how much out-of-possession role fit counts (0-1) |
 | `roles` | per-slot role override, e.g. `{"1": {"ip": "Inverted Wing Back", "oop": "Track Back"}}` |
 | `xi_override` | pin players to slots, e.g. `{"0": "Diogo Costa"}` |
+| `clubs` | preferences for one club only, for several careers: `{"Club Name": {"formation": "4-3-3", "xi_override": {}}}` |
 | `moneyball` | minutes thresholds for the stats-based ranking |
+| `save_dir` | folder with your saves, if it is not the usual one |
 
 ## How it works
 
-- **Starting XI**: the save has no stored lineup before matches are played, so the XI is inferred: best player per formation slot by CA (natural position first), plus recent form once the save has 900+ minutes of match history. Pin real players with `xi_override`.
+- **Starting XI**: inferred, not read: best player per formation slot by CA (natural position first), plus recent form once the squad has 900+ minutes of match history. Pin real players with `xi_override`; a pin that matches nobody in the squad is reported under the pitch.
 - **Roles**: in-possession roles and out-of-possession behaviours (Press, Track Back, Screen, Cover, ...) are attribute profiles in `app/fm27_roles.py`. They are approximations of the in-game roles (exact definitions aren't in the save) and are meant to be edited.
-- **Moneyball** needs played minutes. A fresh pre-season save has almost none, so the board shows a banner and ranks by stars, age and price until players pass 300+ minutes. Stars are derived from CA/PA (CA / 40, half steps).
+- **Each position is ranked on its own**, so one player can be a target for two of them; the page tags him "Also fits".
+- **Value** is the game's valuation, not an asking price. A free agent counts as free. A player whose value the save does not hold is left out, and the page says how many were.
+- **Moneyball** uses the "overall" row of the current season: league, cup and continental matches, no friendlies or internationals. Leagues the game only simulates in outline store invented numbers (20 passes per 90 for everyone); those players count as having no stats. Early in a season, until enough candidates pass 300 minutes, the ranking falls back to stars, age and value. Stars are CA / 40 in half steps.
+- **Several careers**: each managed club keeps its own last read. Everything answers from the newest save, or from the last one that could be read, and then says so.
 
 ## Layout
 
 ```
-fm27.py        entry point (setup + update logic)
-prefs.json     preferences
-app/           fm27_report.py (builder), fm27_recruit.py (data + CLI), fm27_moneyball.py, fm27_roles.py, board_template.html
-data/          cached parsed data + state.json (git-ignored)
-output/        recruitment_board.html (git-ignored, data embedded)
+fm27.py               the one command (board, server, answers in the terminal)
+prefs.example.json    the defaults; prefs.json is yours
+pyproject.toml        the packages it needs
+app/                  reader.py (save -> data/), fm27_recruit.py (players, searches), fm27_report.py (XI, ranking, page),
+                      fm27_moneyball.py, fm27_roles.py, server.py, board_template.html
+data/                 what was read, one folder per club (git-ignored)
+output/               recruitment_board.html (git-ignored, data embedded)
+tests/                python -m unittest discover -s tests  (an invented league; no game or save needed)
 ```
 
-## CLI (no HTML)
+## In the terminal
 
 ```
-python app/fm27_recruit.py similar "Gabri Veiga" --max-age 26 --max-value 40
-python app/fm27_recruit.py search --pos MC --min-ca 120
-python app/fm27_recruit.py squad --club "FC Porto"
+uv run fm27.py status                                  which saves are read, is the newest one, last error
+uv run fm27.py squad --attributes                      the first team: positions, minutes, rating, attributes
+uv run fm27.py targets --slot LB --max-value 20        the board's ranking for one position
+uv run fm27.py similar "Gabri Veiga" --max-age 26
+uv run fm27.py search --pos MC --min-ca 120
 ```
+
+They answer from the last save that was read and never read one themselves. Add `--json` for one line of UTF-8 JSON (`ok`, the in-game date of the data, `stale` when a newer save is waiting, then the rows).
 
 ## Caveats
 
 - fmsave reports newer FM27 builds as "unverified (partial coverage)". Attributes, age, contract and value were checked against the in-game profile for one player (36/36 attributes matched); wages can differ slightly from the in-game screen.
 - Nation ids are mapped for about 70 countries (`NATIONS` in `app/fm27_report.py`); others show a dash.
-- Claude Code skill: `/fm27-recruit`.
 
 ## One-click mode (Update button)
 
-Double-click `start.bat` (or run `python fm27.py --serve --open`). It serves the page on localhost and shows an **Update data** button in the corner: one click runs the same update flow and reloads the page, so you never need an editor or terminal. The server binds to 127.0.0.1 only and the page works read-only if opened directly as a file (the button only appears when served).
+Double-click `start.bat` (or run `uv run fm27.py --serve --open`). It serves the page on localhost and shows an **Update data** button in the corner: one click runs the same update flow and reloads the page, so you never need an editor or terminal. If the update fails, the page keeps showing the last board and says why. The server binds to 127.0.0.1 only and the page works read-only if opened directly as a file (the button only appears when served).
 
 ## License
 
