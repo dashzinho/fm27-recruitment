@@ -146,7 +146,7 @@ select{width:100%;background:var(--panel2);color:var(--text);border:1px solid va
 .a b{text-align:right}
 .a .arrow{color:var(--muted);text-align:center;font-size:10px}
 .a .dd{text-align:right;font-weight:700}
-.stars{--v:3;display:inline-block;font-size:15px;letter-spacing:2px;line-height:1;background:linear-gradient(90deg,var(--gold) calc(var(--v) / 5 * 100%),var(--line) 0);-webkit-background-clip:text;background-clip:text;color:transparent;vertical-align:middle}
+.stars{--v:3;display:inline-block;font-size:15px;letter-spacing:2px;line-height:1;background:linear-gradient(90deg,var(--gold) calc(var(--v) / 5 * 100%),var(--line) 0);-webkit-background-clip:text;background-clip:text;color:transparent !important;vertical-align:middle}
 .stars.pot{background:linear-gradient(90deg,var(--violet) calc(var(--v) / 5 * 100%),var(--line) 0);-webkit-background-clip:text;background-clip:text}
 .starrow{display:grid;grid-template-columns:20px auto 40px;gap:8px;align-items:center;font-size:11.5px;color:var(--muted)}
 .starrow em{font-style:normal;color:var(--text);font-weight:700;text-align:right}
@@ -178,8 +178,8 @@ tr:last-child td{border-bottom:0}
 <div class="shell">
   <aside class="card filters">
     <h2 class="panel-title">Preferences</h2>
-    <div class="f"><label>Max age <b id="v-age" class="num"></b></label><input type="range" id="age" min="18" max="32" step="1"></div>
-    <div class="f"><label>Max value <b id="v-val" class="num"></b></label><input type="range" id="val" min="1" max="100" step="1"></div>
+    <div class="f"><label>Max age <b id="v-age" class="num"></b></label><input type="range" id="age" min="16" step="1"></div>
+    <div class="f"><label>Max value <b id="v-val" class="num"></b></label><input type="range" id="val" min="0" step="1"></div>
     <div class="f attr-only"><label>Min potential (PA) <b id="v-pa" class="num"></b></label><input type="range" id="pa" min="0" max="190" step="5"></div>
     <div class="f money-only"><label>Min potential stars <b id="v-psr" class="num"></b></label><input type="range" id="psr" min="0" max="5" step="0.5"></div>
     <div class="f attr-only"><label>Out-of-possession weight <b id="v-oop" class="num"></b></label><input type="range" id="oop" min="0" max="100" step="5"></div>
@@ -217,7 +217,7 @@ const D = JSON.parse(document.getElementById('data').textContent);
 const P = D.prefs, M = D.meta;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money = v => v == null ? '—' : v < 1 ? '€' + Math.round(v * 1000) + 'K' : '€' + v.toFixed(v >= 10 ? 0 : 1) + 'M';
+const money = v => v == null ? '—' : v === 0 ? 'Free' : v < 1 ? '€' + Math.round(v * 1000) + 'K' : '€' + v.toFixed(v >= 10 ? 0 : 1) + 'M';
 const wage = v => v == null ? '—' : '€' + Math.round(v) + 'K/w';
 const lastName = n => { const p = n.split(' '); return p.length > 1 ? p.slice(1).join(' ') : n; };
 const nice = a => a.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -257,9 +257,9 @@ function score(s, c, roles) {
 function rank(s) {
   const roles = roleOf(s);
   let c = isMoney() ? s.mcands : s.cands;
-  c = c.filter(x => x.age <= S.age && (x.value ?? 0) <= S.val && (isMoney() ? x.sp >= S.psr : x.pa >= S.pa));
+  c = c.filter(x => x.age <= S.age && x.value <= S.val && (isMoney() ? x.sp >= S.psr : x.pa >= S.pa));
   if (S.strict) c = c.filter(x => x.pref);
-  if (S.afford) c = c.filter(x => (x.value ?? 0) <= M.balance);
+  if (S.afford) c = c.filter(x => x.value <= M.balance);
   if (S.expiring) c = c.filter(x => x.end && new Date(x.end) <= oneYear);
   if (isMoney() && S.onlystats) c = c.filter(x => x.has);
   const sc = x => score(s, x, roles);
@@ -268,7 +268,7 @@ function rank(s) {
     ca: (a, b) => b.ca - a.ca || sc(b) - sc(a), pa: (a, b) => b.pa - a.pa || sc(b) - sc(a),
     prod: (a, b) => (b.prod ?? -1) - (a.prod ?? -1) || sc(b) - sc(a),
     stars: (a, b) => b.sp - a.sp || b.sc - a.sc || sc(b) - sc(a),
-    value: (a, b) => (a.value ?? 1e9) - (b.value ?? 1e9), age: (a, b) => a.age - b.age || sc(b) - sc(a)};
+    value: (a, b) => a.value - b.value, age: (a, b) => a.age - b.age || sc(b) - sc(a)};
   return c.sort(sorters[S.sort] || sorters.fit).slice(0, P.per_slot);
 }
 const delta = (a, b, f = 0) => { const d = +(a - b).toFixed(f); return d > 0 ? `<small class="d-up">+${d}</small>` : d < 0 ? `<small class="d-dn">${d}</small>` : `<small class="d-eq">±0</small>`; };
@@ -280,17 +280,20 @@ function renderTop() {
   $('#sub').textContent = `${M.club} · ${M.manager} · ${M.formation}`;
   $('#stats').innerHTML = [['In-game date', M.date || '—'], ['Balance', money(M.balance)], ['Scouting left', '€' + M.scouting + 'K'], ['Exported', M.generated]]
     .map(([k, v]) => `<div class="stat"><b class="num">${esc(v)}</b><span>${k}</span></div>`).join('');
-  $('#foot').textContent = `Source: ${M.save} · read with fmsave · stars are derived from CA/PA (CA ÷ 40) · attributes are the in-game 1–20 values, CA/PA the hidden 1–200 ratings`;
+  $('#foot').textContent = `Source: ${M.save} · read with fmsave · stars are derived from CA/PA (CA ÷ 40) · attributes are the in-game 1–20 values, CA/PA the hidden 1–200 ratings · value is the game's valuation, not an asking price · the page holds the best ${P.pool_per_slot} per position for your prefs.json`;
 }
 function renderSort() {
   const opts = isMoney()
-    ? [['fit', 'Best overall (production + stars + price)'], ['prod', 'Production (stats)'], ['stars', 'Potential stars'], ['value', 'Lowest value'], ['age', 'Youngest']]
+    ? [['fit', 'Best overall (production + stars + value)'], ['prod', 'Production (stats)'], ['stars', 'Potential stars'], ['value', 'Lowest value'], ['age', 'Youngest']]
     : [['fit', 'Best fit (profile + role + CA + PA + age)'], ['ca', 'Current ability'], ['pa', 'Potential'], ['value', 'Lowest value'], ['age', 'Youngest']];
   if (!opts.some(o => o[0] === S.sort)) S.sort = 'fit';
   $('#sort').innerHTML = opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join(''); $('#sort').value = S.sort;
 }
 function renderFilters() {
   document.body.classList.toggle('money', isMoney());
+  const held = D.slots.flatMap(s => isMoney() ? s.mcands : s.cands);             // the sliders end where the page's players do
+  [['age', Math.max(P.max_age, ...held.map(c => c.age))], ['val', Math.ceil(Math.max(P.max_value, ...held.map(c => c.value)))]]
+    .forEach(([id, top]) => { $('#' + id).max = top; S[id] = Math.min(S[id], top); });
   document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
   renderSort();
   $('#age').value = S.age; $('#val').value = S.val; $('#pa').value = S.pa; $('#psr').value = S.psr; $('#oop').value = S.oop;
@@ -299,7 +302,7 @@ function renderFilters() {
   $('#v-psr').textContent = S.psr ? '≥ ' + S.psr + '★' : 'any'; $('#v-oop').textContent = `${S.oop}% OOP / ${100 - S.oop}% IP`;
   $('#natsmall').textContent = `+${P.nation_bonus} pts in ranking`; $('#balsmall').textContent = 'Value ≤ ' + money(M.balance);
   $('#natlist').innerHTML = P.pref_nations.map(n => `<span class="tag pref">★ ${esc(n)}</span>`).join('');
-  $('#basis').textContent = 'Starting XI basis: ' + M.xi_basis + (isMoney() ? ' · Moneyball: ' + M.money_note : '');
+  $('#basis').textContent = 'Starting XI basis: ' + M.xi_basis + (isMoney() ? ' · Moneyball: ' + M.money_note + '. It shows no attributes, but it does use hidden information: the stars are the hidden CA/PA ÷ 40, and only players within 40 CA of the starter are considered' : '');
 }
 function renderPitch() {
   $('#pitchtitle').textContent = `Starting XI · ${M.formation}`;
@@ -309,7 +312,7 @@ function renderPitch() {
     const b = document.createElement('button'); b.className = 'node' + (s.i === S.slot ? ' sel' : '');
     b.style.left = s.x + '%'; b.style.top = s.y + '%';
     const big = isMoney() ? s.player.sc.toFixed(1) : s.player.ca;
-    b.innerHTML = `<div class="chip num"><span class="pos">${esc(s.short)}</span>${big}<span class="up ${ups ? '' : 'none'}">${ups ? ups + '↑' : '–'}</span></div>
+    b.innerHTML = `<div class="chip num"><span class="pos">${esc(s.label)}</span>${big}<span class="up ${ups ? '' : 'none'}">${ups ? ups + '↑' : '–'}</span></div>
       <div class="nm">${esc(lastName(s.player.name))}</div><div class="sub">${s.player.age}y · ${s.player.nat}</div>`;
     b.onclick = () => { S.slot = s.i; renderPitch(); renderDetail(); };
     el.appendChild(b);
@@ -329,8 +332,8 @@ function statTags(s, c) {
   const tags = [];
   c.stats.forEach((st, k) => {
     const [v, pct] = st; if (v == null || pct == null) return;
-    const m = s.metrics[k]; if (m.k === 'rating') return;
-    if (pct >= 80) tags.push([pct, `<span class="tag good">${esc(m.label)} ${m.fmt.replace(/\{:(\+?)\.(\d)f\}/, (_, p, d) => (p && v > 0 ? '+' : '') + v.toFixed(+d))} · P${pct}</span>`]);
+    const m = s.metrics[k]; if (m.k === 'average_rating') return;
+    if (pct >= 80) tags.push([pct, `<span class="tag good">${esc(m.label)} ${fmtStat(m, v)} · P${pct}</span>`]);
     else if (pct <= 25) tags.push([100 - pct, `<span class="tag bad">${esc(m.label)} · P${pct}</span>`]);
   });
   return tags.sort((a, b) => b[0] - a[0]).slice(0, 4).map(t => t[1]).join('');
@@ -351,7 +354,7 @@ function renderDetail() {
     else if (best.ca >= p.ca) flags.push('<span class="tag good">Like-for-like options</span>');
   }
   let h = '';
-  if (isMoney() && !s.use_stats) h += `<div class="banner"><b>Not enough stats for this position yet.</b> ${esc(M.money_note)}. Until minutes build up, candidates are ranked by stars, age and price only; production percentiles appear automatically once players have 300+ minutes.</div>`;
+  if (isMoney() && !s.use_stats) h += `<div class="banner"><b>Not enough stats for this position yet.</b> ${esc(M.money_note)}. Candidates are ranked by stars, age and value only.</div>`;
 
   const dials = isMoney()
     ? `<div class="dial"><b>${stars(p.sc)}</b><span>Now ${p.sc.toFixed(1)}★</span></div><div class="dial"><b>${stars(p.sp, 'pot')}</b><span>Potential ${p.sp.toFixed(1)}★</span></div>
@@ -360,7 +363,7 @@ function renderDetail() {
   h += `<div class="card current"><div class="avatar">${esc(initials(p.name))}</div>
       <div><div style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.09em;font-weight:700">${esc(s.label)} · starter</div>
         <h2>${esc(p.name)}</h2>
-        <div class="row">${natTag(p)}<span class="tag">${p.age} yrs</span><span class="tag">${esc(p.pos)}</span>${contractTag(p)}<span class="tag">${money(p.value)} · ${wage(p.wage)}</span>${isMoney() && p.mins ? `<span class="tag vio">${p.mins} min played</span>` : ''}${flags.join('')}</div></div>
+        <div class="row">${natTag(p)}<span class="tag">${p.age} yrs</span><span class="tag">${esc(p.pos)}</span>${contractTag(p)}<span class="tag">${p.value == null ? 'value unknown' : 'valued at ' + money(p.value)} · ${wage(p.wage)}</span>${isMoney() && p.mins ? `<span class="tag vio">${p.mins} min played</span>` : ''}${flags.join('')}</div></div>
       <div class="rate">${dials}</div></div>`;
 
   if (!isMoney()) {
@@ -369,13 +372,14 @@ function renderDetail() {
       <div><label>In possession <b class="num">${Math.round(ipf)} fit</b></label>${roleSelect('ip', 'ip', roles.ip, s)}</div>
       <div><label>Out of possession <b class="num">${Math.round(oopf)} fit</b></label>${roleSelect('oop', 'oop', roles.oop, s)}</div></div>`;
   }
-  h += `<div class="cands-head"><h3>Top ${P.per_slot} replacements — ${esc(s.label)}</h3><span>${list.length} match your filters · ${esc($('#sort').selectedOptions[0].text.split(' (')[0].toLowerCase())}</span></div>`;
+  const unpriced = isMoney() ? s.munpriced : s.unpriced;
+  h += `<div class="cands-head"><h3>Top ${P.per_slot} replacements — ${esc(s.label)}</h3><span>${unpriced ? unpriced + ' left out: no value in the save · ' : ''}${list.length} shown · ${esc($('#sort').selectedOptions[0].text.split(' (')[0].toLowerCase())}</span></div>`;
   if (!list.length) h += `<div class="card empty">No candidates match the current filters. Loosen age, value, potential or nationality.</div>`;
 
   list.forEach((c, i) => {
     const sc = Math.round(score(s, c, roles));
-    const mcls = (c.value ?? 0) <= M.balance ? 'good' : 'warn';
-    const moneyCol = `<div class="money"><b class="num">${money(c.value)}</b><span>${wage(c.wage)}</span><span class="tag ${mcls}" style="margin-top:5px">${(c.value ?? 0) <= M.balance ? 'Affordable' : 'Over balance'}</span></div>`;
+    const within = c.value <= M.balance;
+    const moneyCol = `<div class="money"><span>${c.value ? 'valued at' : 'free agent'}</span><b class="num">${money(c.value)}</b><span>${wage(c.wage)}</span><span class="tag ${within ? 'good' : 'warn'}" style="margin-top:5px">${within ? 'Within' : 'Over'} balance</span></div>`;
     const alsoTag = also[c.uid] ? `<span class="tag warn" title="Also in the top ${P.per_slot} for these positions">Also fits ${[...new Set(also[c.uid])].join(' · ')}</span>` : '';
     let mid, ringV, ringTitle, foot, expand;
     if (isMoney()) {
@@ -384,11 +388,11 @@ function renderDetail() {
           <div class="starrow"><span>Pot</span>${stars(c.sp, 'pot')}<em class="num">${c.sp.toFixed(1)}</em></div>
           <div class="starrow"><span>Avg</span><span class="num" style="color:var(--text)">${c.rating == null ? 'no rating yet' : c.rating.toFixed(2) + ' rating'}</span><em class="num" style="color:var(--muted);font-weight:400">${c.mins}'</em></div></div>`;
       ringV = c.prod == null ? 0 : c.prod; ringTitle = 'Production score (0-100, percentile vs position peers, shrunk for small samples)';
-      foot = `${c.has ? statTags(s, c) : '<span class="tag warn">No stats yet — stars only</span>'}${c.has && c.mins < 900 ? '<span class="tag warn">Small sample</span>' : ''}${alsoTag}<span class="tag">Score ${sc}</span>`;
+      foot = `${c.has ? statTags(s, c) : '<span class="tag warn">No usable stats: stars only</span>'}${c.has && c.mins < 900 ? '<span class="tag warn">Small sample</span>' : ''}${alsoTag}<span class="tag">Score ${sc}</span>`;
       expand = `<div class="stgrid">${s.metrics.map((m, k) => { const [v, pc] = c.stats[k] || [null, null], pv = (p.stats[k] || [null])[0];
         return `<div class="st"><span class="nm">${esc(m.label)}</span><span class="vals"><b>${fmtStat(m, v)}</b> <span style="color:var(--muted)">vs ${fmtStat(m, pv)}</span></span>
           <div class="pbar"><i style="width:${pc ?? 0}%;background:${pc == null ? 'var(--line)' : pc >= 70 ? 'var(--green)' : pc >= 40 ? 'var(--accent)' : 'var(--amber)'}"></i></div></div>`; }).join('')}</div>
-        <div class="row" style="margin-top:12px"><span class="tag">Bars = percentile among ${esc(s.group)} players with enough minutes · "vs" = ${esc(lastName(p.name))}</span></div>`;
+        <div class="row" style="margin-top:12px"><span class="tag">Bars = percentile among ${esc(s.group.toLowerCase())} with enough minutes · "vs" = ${esc(lastName(p.name))}</span></div>`;
     } else {
       const ipC = fitOf(c.attrs, s.attr_names, roles.ip, 'ip'), oopC = fitOf(c.attrs, s.attr_names, roles.oop, 'oop');
       const ipP = fitOf(p.attrs, s.attr_names, roles.ip, 'ip'), oopP = fitOf(p.attrs, s.attr_names, roles.oop, 'oop');
@@ -444,6 +448,7 @@ renderTop(); renderBench(); rerender();
 </script>
 <style>
 #upd{position:fixed;right:18px;bottom:18px;z-index:99;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.35 system-ui,sans-serif}
+#upd[hidden]{display:none}
 #upd button{display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:11px 18px;font-weight:800;font-size:13px;cursor:pointer;
   background:var(--accent);color:var(--accent-ink,#fff);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 #upd button:disabled{opacity:.75;cursor:progress}
@@ -464,10 +469,10 @@ renderTop(); renderBench(); rerender();
   async function status(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); return r.ok?await r.json():null; }catch(e){ return null; } }
   async function poll(){
     for(;;){ const s=await status(); if(!s){ show('Lost connection to the local server','err'); break; }
-      if(s.running){ lbl.textContent='Updating...'; show('Updating...','', (s.log[s.log.length-1]||'')); await new Promise(r=>setTimeout(r,1200)); continue; }
+      if(s.running){ lbl.textContent='Updating...'; show('Updating...','', esc(s.log[s.log.length-1])); await new Promise(r=>setTimeout(r,1200)); continue; }
       btn.disabled=false; box.classList.remove('busy'); lbl.textContent='Update data';
-      if(s.ok===false){ show('Update failed: '+s.message,'err'); }
-      else { show('Done: '+s.message,'','Reloading...'); setTimeout(()=>location.reload(),900); }
+      if(s.ok===false){ show('Update failed: '+esc(s.message),'err'); }
+      else { show('Done: '+esc(s.message),'','Reloading...'); setTimeout(()=>location.reload(),900); }
       break; }
   }
   btn.onclick=async()=>{ btn.disabled=true; box.classList.add('busy'); lbl.textContent='Updating...'; show('Starting update...');
@@ -475,6 +480,7 @@ renderTop(); renderBench(); rerender();
       if(!r.ok && r.status!==409){ throw new Error('server said '+r.status); } poll(); }
     catch(e){ btn.disabled=false; box.classList.remove('busy'); lbl.textContent='Update data'; show('Could not start the update: '+e.message,'err'); } };
   status().then(s=>{ if(!s) return; box.hidden=false; if(s.running){ btn.disabled=true; box.classList.add('busy'); poll(); }
+    else if(s.ok===false){ show('This is the last board. Update failed: '+esc(s.message),'err'); }
     else if(s.built_at){ show('Last build: '+s.built_at); setTimeout(()=>{ if(!msg.classList.contains('err')) msg.classList.remove('show'); },3500); } });
 })();
 </script>

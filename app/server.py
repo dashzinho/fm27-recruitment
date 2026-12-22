@@ -9,6 +9,8 @@ local Host header (blocks DNS rebinding). Nothing outside the output folder is s
 import http.server, json, os, subprocess, sys, threading, time, webbrowser
 from functools import partial
 
+from paths import read_json
+
 
 class Job:
     def __init__(self):
@@ -16,14 +18,16 @@ class Job:
         self.running = False; self.ok = None; self.message = ""; self.log = []; self.finished_at = None
 
 
-def serve(root, html_path, refresh_cmd, port, open_browser):
+def serve(root, html_path, refresh_cmd, port, open_browser, failed=""):
+    """failed: why the update before the start did not work; the page shows it over the last board."""
     job = Job()
+    if failed: job.ok = False; job.message = failed
     out_dir, page = os.path.dirname(html_path), os.path.basename(html_path)
     state_file = os.path.join(root, "data", "state.json")
 
     def built_at():
-        try: return json.load(open(state_file, encoding="utf-8")).get("built_at") or json.load(open(state_file, encoding="utf-8")).get("checked_at")
-        except Exception: return None
+        try: return read_json(state_file)["built_at"]
+        except (OSError, ValueError, KeyError): return None
 
     def run():
         env = dict(os.environ, PYTHONIOENCODING="utf-8")

@@ -1,10 +1,5 @@
-#!/usr/bin/env python
-"""Builds the FM27 Recruitment Board (single self-contained HTML app) from a save.
-
-  python fm27_report.py [--save PATH] [--no-export] [--open] [-o board.html]
-"""
-import argparse, json, os, subprocess, sys, warnings, datetime, webbrowser
-warnings.filterwarnings("ignore")
+"""Who starts, who could replace each starter, and the page that shows it (one self-contained HTML file)."""
+import datetime, json, os
 import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
@@ -12,7 +7,7 @@ import fm27_recruit as fr
 import fm27_roles as roles_lib
 import fm27_moneyball as mb
 
-from paths import APP, ROOT, DATA, OUT
+from paths import APP, Problem, load_prefs
 
 FORMATIONS = {
     "4-2-3-1": [
@@ -60,25 +55,13 @@ NATION_CODES = {k: v[0] for k, v in NATIONS.items()}
 NATION_NAMES = {k: v[1] for k, v in NATIONS.items()}
 
 
-def clean(v):
-    if isinstance(v, (np.integer,)): return int(v)
-    if isinstance(v, (np.floating,)): return None if np.isnan(v) else round(float(v), 2)
-    if pd.isna(v) if not isinstance(v, (list, dict, str)) else False: return None
-    return v
-
-
-def read_history(save, club_uid, refresh=True):
-    """Minutes/rating of the managed club's players over the last 15 matches (empty when no matches played)."""
-    out = os.path.join(DATA, "pms.csv")
-    try:
-        if refresh or not os.path.exists(out):
-            subprocess.run([sys.executable, "-m", "fmsave", "export", save, "player-match-stats", "--managed-club",
-                            "--format", "csv", "-o", out], capture_output=True, text=True)
-        d = pd.read_csv(out, low_memory=False)
-    except Exception:
+def read_form(read_dir):
+    """Minutes and rating of the managed club's players over the last 15 matches (empty when no matches played)."""
+    path = os.path.join(read_dir, "player-match-stats.csv")
+    if not os.path.exists(path):
         return {}, 0
-    if len(d):
-        d = d[d.minutes > 0]
+    d = pd.read_csv(path)
+    d = d[d.minutes > 0]
     if d.empty:
         return {}, 0
     last = sorted(d.date.unique())[-15:]
@@ -92,15 +75,17 @@ def read_history(save, club_uid, refresh=True):
     return form, int(d.minutes.sum())
 
 
-def best_xi(squad, slots, min_rating, form=None, override=None):
-    """Assign squad players to formation slots (Hungarian). `override` {slot_index: name} pins players."""
-    form = form or {}
-    chosen, free_slots = {}, list(range(len(slots)))
+def best_xi(squad, slots, form, pins):
+    """Assign squad players to formation slots (Hungarian). `pins` {slot_index: name} go first; the names that match
+    nobody in the squad come back with the XI."""
+    chosen, unmatched, free_slots = {}, [], list(range(len(slots)))
     pool = squad.copy()
-    for k, name in (override or {}).items():
+    for k, name in pins.items():
         k = int(k); m = pool[pool.name.str.contains(name, case=False, regex=False)]
         if len(m) and k in free_slots:
             chosen[k] = m.iloc[0]; free_slots.remove(k); pool = pool[pool.uid != m.iloc[0].uid]
+        else:
+            unmatched.append(name)
     cost = np.zeros((len(free_slots), len(pool)))
     for a, i in enumerate(free_slots):
         cols = slots[i][2]
@@ -112,27 +97,54 @@ def best_xi(squad, slots, min_rating, form=None, override=None):
     r, c = linear_sum_assignment(cost)
     for a, j in zip(r, c):
         chosen[free_slots[a]] = pool.iloc[j]
-    return chosen
+    return chosen, unmatched
 
 
-def clip01(x):
-    return np.clip(x, 0, 1)
+def lineup(df, meta, prefs):
+    """The slots of the formation, each with its starter and roles, and a sentence on how the XI was picked."""
+    if prefs["formation"] not in FORMATIONS:
+        raise Problem(f"Unknown formation {prefs['formation']}. Use one of: " + ", ".join(FORMATIONS))
+    layout = FORMATIONS[prefs["formation"]]
+    squad = fr.first_team(df, meta["club_uid"])
+    form, minutes = read_form(meta["dir"])
+    use_form = minutes >= 900
+    pins = prefs["xi_override"]
+    xi, unmatched = best_xi(squad, layout, form if use_form else {}, pins)
+    if len(xi) < len(layout):
+        raise Problem(f"The first team of {meta['club']} has only {len(squad)} players, too few for {prefs['formation']}.")
+    basis = f"ability + recent form ({minutes:,} minutes of match history)" if use_form else "ability only: no match history in the save yet"
+    if len(pins) > len(unmatched): basis = f"{len(pins) - len(unmatched)} pinned in prefs.json, the rest by " + basis
+    if unmatched: basis += "; pinned in prefs.json but not placed (not in this squad, or a slot that does not exist): " + ", ".join(unmatched)
+    roles = roles_lib.default_roles(layout)
+    for k, v in prefs["roles"].items():
+        roles[int(k)].update(v)
+    slots = [{"i": i, "label": label, "cols": cols, "x": x, "y": y, "gk": cols == ["gk"], "group": mb.POS_GROUP[cols[0]],
+              "starter": xi[i], "roles": roles[i]} for i, (_, label, cols, x, y) in enumerate(layout)]
+    return {"slots": slots, "squad": squad, "xi_uids": {int(p.uid) for p in xi.values()}, "basis": basis}
 
 
-def pool_for(df, target, slot_cols, is_gk, prefs, exclude_uids, club_uid, need_ca_floor=True):
-    pcols = [f"positions_{c}" for c in slot_cols]
-    bp = df[(df.club_uid != club_uid) & (~df.uid.isin(exclude_uids))]
-    bp = bp[(bp.positions_gk >= 15) if is_gk else (bp.positions_gk < 15)]
-    bp = bp[bp[pcols].max(axis=1) >= prefs["min_pos_rating"]]
-    bp = bp[(bp.age <= prefs["max_age"] + 3) & (bp.value_m <= prefs["max_value_m"] * 1.8)]
-    if not need_ca_floor:
-        return bp
-    drop = prefs.get("max_ca_drop", 12)
+# ---- candidates for one slot ----
+def pool_for(df, slot, prefs, xi_uids, club_uid):
+    """Players of other clubs who can play there. A little past the age and value limits, for the page's sliders;
+    those without a known value stay in, to be counted."""
+    bp = df[(df.club_uid != club_uid) & (~df.uid.isin(xi_uids))]
+    bp = bp[(bp.positions_gk >= 15) == slot["gk"]]
+    bp = bp[bp[[f"positions_{c}" for c in slot["cols"]]].max(axis=1) >= prefs["min_pos_rating"]]
+    return bp[(bp.age <= prefs["max_age"] + 3) & ~(bp.value_m > prefs["max_value_m"] * 1.8)]
+
+
+def near_ability(bp, target, prefs):
+    drop = prefs["max_ca_drop"]
     for drop in (drop, drop + 8, drop + 16, drop + 28):          # relax the CA floor if the position is thin
         pool = bp[bp.ability_current >= target.ability_current - drop]
         if ((pool.age <= prefs["max_age"]) & (pool.value_m <= prefs["max_value_m"])).sum() >= 15:
             break
     return pool
+
+
+def preferred(pool, prefs):
+    ids = {str(k) for k in prefs["preferred_nations"]}
+    return [bool(ids & {str(n).removesuffix(".0"), *str(second).split(";")}) for n, second in zip(pool.nation_id, pool.second_nation_ids)]
 
 
 def role_weights(role_name, attrs, phase):
@@ -148,67 +160,111 @@ def role_fit(X, w):
     return 100.0 * (X * w).sum(axis=1) / (20.0 * w.sum())
 
 
-def attr_candidates(df, target, slot, attrs, prefs, exclude_uids, club_uid, roles, k_oop):
+def attr_candidates(df, slot, prefs, xi_uids, club_uid):
+    """The pool with its score. The page recomputes the role part and the nation bonus when you change them
+    (score() in board_template.html); a test holds the two together."""
+    target, attrs, k_oop = slot["starter"], fr.GK if slot["gk"] else fr.OUTFIELD, prefs["oop_weight"]
     cols = [f"attributes_{x}" for x in attrs]
-    tv = target[cols].astype(float).values
-    w = (tv / 20.0) ** 2 + 0.3
-    for i, x in enumerate(attrs):
-        if x in fr.LOW_W:
-            w[i] *= 0.3
-    pool = pool_for(df, target, slot[2], slot[2] == ["gk"], prefs, exclude_uids, club_uid)
+    pool = near_ability(pool_for(df, slot, prefs, xi_uids, club_uid), target, prefs)
     X = pool[cols].astype(float).values
-    diff = X - tv
-    pen = np.where(diff < 0, 1.0, 0.35) * diff ** 2
-    dist = np.sqrt((pen * w).sum(axis=1) / w.sum())
-    match = 100 * np.exp(-dist / 5.0)
-    fit = (1 - k_oop) * role_fit(X, role_weights(roles["ip"], attrs, "ip")) + k_oop * role_fit(X, role_weights(roles["oop"], attrs, "oop"))
-    n = clip01((fit - 50) / 35)
-    rest = (20 * clip01((pool.ability_current.values - (target.ability_current - 12)) / 24)
-            + 20 * clip01((pool.ability_potential.values - (target.ability_potential - 12)) / 24)
-            + 10 * clip01((28 - pool.age.values) / 10))
-    return pool.assign(match=match, rest=rest, base=0.25 * match + 25 * n + rest)
+    match = fr.similarity(X, target[cols].astype(float).values, attrs)
+    fit = (1 - k_oop) * role_fit(X, role_weights(slot["roles"]["ip"], attrs, "ip")) + k_oop * role_fit(X, role_weights(slot["roles"]["oop"], attrs, "oop"))
+    rest = (20 * np.clip((pool.ability_current.values - (target.ability_current - 12)) / 24, 0, 1)
+            + 20 * np.clip((pool.ability_potential.values - (target.ability_potential - 12)) / 24, 0, 1)
+            + 10 * np.clip((28 - pool.age.values) / 10, 0, 1))
+    pref = np.array(preferred(pool, prefs), dtype=bool)
+    score = 0.25 * match + 25 * np.clip((fit - 50) / 35, 0, 1) + rest + prefs["nation_bonus"] * pref
+    return pool.assign(match=match, rest=rest, pref=pref, score=score)
 
 
-def money_candidates(df, target, slot, group, prefs, exclude_uids, club_uid, stats, scored, mprefs):
-    """Moneyball pool: production percentile + stars + age + affordability. No attributes."""
-    pool = pool_for(df, target, slot[2], slot[2] == ["gk"], prefs, exclude_uids, club_uid, need_ca_floor=False)
+def money_candidates(df, slot, prefs, xi_uids, club_uid, season, scored):
+    """The pool scored on production percentile + stars + age + affordability. Second value: whether enough of them
+    have stats; if not, everyone is ranked on the rest."""
+    target, mprefs = slot["starter"], prefs["moneyball"]
+    pool = pool_for(df, slot, prefs, xi_uids, club_uid)
     pool = pool[pool.ability_current >= target.ability_current - 40]          # at most ~1 star below the starter
-    pool = pool.join(scored[group][["prod"]], on="uid", how="left")
-    pool = pool.join(stats[["minutes"]].rename(columns={"minutes": "mins"}), on="uid", how="left")
-    pool["mins"] = pool.mins.fillna(0)
+    pool = pool.join(scored[slot["group"]][["prod"]], on="uid").join(season[["minutes"]], on="uid")
+    minutes = pool.minutes.fillna(0)
     ca_s = pool.ability_current.map(mb.stars); pa_s = pool.ability_potential.map(mb.stars)
     cur_s = mb.stars(target.ability_current)
-    star_t = clip01((ca_s - (cur_s - 1.0)) / 2.0) * 0.5 + clip01((pa_s - 3.0) / 2.0) * 0.5
-    age_t = clip01((28 - pool.age) / 10)
-    afford = 1 - clip01(pool.value_m.fillna(0) / (prefs["max_value_m"] * 1.8))
-    has = pool["prod"].notna() & (pool.mins >= mprefs["min_minutes_small"])
+    star_t = ((ca_s - (cur_s - 1.0)) / 2.0).clip(0, 1) * 0.5 + ((pa_s - 3.0) / 2.0).clip(0, 1) * 0.5
+    age_t = ((28 - pool.age) / 10).clip(0, 1)
+    afford = 1 - (pool.value_m / (prefs["max_value_m"] * 1.8)).clip(0, 1)
+    has = pool["prod"].notna() & (minutes >= mprefs["min_minutes_small"])
     use_stats = int(has.sum()) >= mprefs["min_candidates_with_stats"]
     base_stats = 0.55 * pool["prod"].fillna(50) + 15 * star_t + 10 * age_t + 20 * afford
     base_stars = 45 * star_t + 15 * age_t + 25 * afford                        # stars-only fallback (no data)
     mbase = np.where(has, base_stats, base_stars * 0.8) if use_stats else base_stars
-    return pool.assign(star_t=star_t, mbase=mbase, has_stats=has), use_stats
+    pref = np.array(preferred(pool, prefs), dtype=bool)
+    return pool.assign(minutes=minutes, mbase=mbase, has_stats=has, pref=pref, score=mbase + prefs["nation_bonus"] * pref), use_stats
 
 
-def stat_pack(uid, scored_g, stats_row, group):
+def shortlist(pool, prefs):
+    """Best first: (those inside the preferences, those just outside, how many had to go because their value is unknown)."""
+    pool = pool.sort_values("score", ascending=False)
+    inside = pool.age <= prefs["max_age"]
+    if prefs["strict_nationality"]: inside &= pool.pref
+    known = pool.value_m.notna()
+    near = inside & (pool.value_m <= prefs["max_value_m"])
+    return pool[near], pool[known & ~near], int((inside & ~known).sum())
+
+
+def score_season(df, season, prefs):
+    """The production percentiles of every position group."""
+    m = prefs["moneyball"]
+    players = pd.DataFrame({"uid": df.uid, "group": df.best_pos.str.lower().map(mb.POS_GROUP)})
+    return {g: mb.score_group(season, players, g, m["min_minutes"], m["shrink_k"]) for g in mb.METRICS}
+
+
+def targets(df, meta, prefs, label, mode, top):
+    """The best replacements for one position, each slot ranked on its own whatever the other slots hold."""
+    team = lineup(df, meta, prefs)
+    slots = [s for s in team["slots"] if s["label"].lower() == label.lower()]
+    if not slots:
+        raise Problem(f"No '{label}' in {prefs['formation']}. Positions: " + ", ".join(dict.fromkeys(s["label"] for s in team["slots"])))
+    if mode == "moneyball":
+        season = fr.load_season(meta["dir"])
+        if season is None: raise Problem("Moneyball needs season stats: " + meta["missing"]["player-season-stats"])
+        scored = score_season(df, season, prefs)
     out = []
-    for key, label, hib, w, fmt in mb.METRICS[group]:
-        v = stats_row.get(key) if stats_row is not None else None
-        pct = np.nan
-        if scored_g is not None and uid in scored_g.index and ("pct_" + key) in scored_g:
-            pct = scored_g.loc[uid, "pct_" + key]
-        out.append([None if v is None or pd.isna(v) else round(float(v), 3), None if pd.isna(pct) else round(float(pct), 0)])
+    for s in slots:
+        r = {"slot": s["label"], "starter": fr.row(s["starter"])}
+        if mode == "moneyball":
+            pool, r["ranked_on_stats"] = money_candidates(df, s, prefs, team["xi_uids"], meta["club_uid"], season, scored)
+        else:
+            pool = attr_candidates(df, s, prefs, team["xi_uids"], meta["club_uid"])
+            r["roles"] = s["roles"]
+        best, _, r["left_out_no_price"] = shortlist(pool, prefs)
+        r["targets"] = []
+        for _, p in best.head(top).iterrows():
+            extra = ({"production": round(p["prod"]) if p.has_stats else None, "minutes": int(p.minutes)} if mode == "moneyball"
+                     else {"match": round(p.match)})
+            r["targets"].append({**fr.row(p), "score": round(p.score), **extra})
+        out.append(r)
+    answer = {"mode": mode, "max_age": prefs["max_age"], "max_value_m": prefs["max_value_m"], "xi_basis": team["basis"],
+              "value_note": fr.VALUE_NOTE, "slots": out}
+    if mode == "moneyball": answer["ability_note"] = "stars and the pool come from the save's hidden CA/PA"
+    return answer
+
+
+# ---- the page ----
+def stat_pack(uid, scored_g, season, group):
+    """[value, percentile] per metric of the group."""
+    out = []
+    for key, *_ in mb.METRICS[group]:
+        if uid not in season.index:
+            out.append([None, None]); continue
+        v, pct = season.at[uid, key], scored_g.at[uid, "pct_" + key]
+        out.append([None if pd.isna(v) else round(float(v), 3), None if pd.isna(pct) else round(float(pct))])
     return out
 
 
-def mini_player(p, balance_m, attrs=None):
+def mini_player(p, attrs=None):
     nid = int(p["nation_id"]) if not pd.isna(p["nation_id"]) else -1
-    second = []
-    if isinstance(p.get("second_nation_ids"), str):
-        second = [int(x) for x in p["second_nation_ids"].split(";") if x.strip().isdigit()]
     end = p.get("contract_end")
     d = {"uid": int(p["uid"]), "name": p["name"], "age": int(p["age"]), "club": p["club"],
-         "nid": nid, "nat": NATION_CODES.get(nid, "—"), "nat_name": NATION_NAMES.get(nid, f"Nation {nid}"),
-         "second": second, "pos": str(p["natural_positions"]).replace(";", " · "), "best_pos": p["best_pos"],
+         "nat": NATION_CODES.get(nid, "—"), "nat_name": NATION_NAMES.get(nid, f"Nation {nid}"),
+         "pos": str(p["natural_positions"]).replace(";", " · "),
          "ca": int(p["ability_current"]), "pa": int(p["ability_potential"]),
          "sc": mb.stars(p["ability_current"]), "sp": mb.stars(p["ability_potential"]),
          "value": float(p["value_m"]) if not pd.isna(p["value_m"]) else None,
@@ -221,146 +277,66 @@ def mini_player(p, balance_m, attrs=None):
     return d
 
 
-last_build_info = {}
-
-
-def build(save, do_export, prefs_path, out, open_after, start_mode):
-    save = save or fr.latest_save()
-    if do_export or not os.path.exists(fr.CACHE):
-        fr.export(save)
-    prefs = json.load(open(prefs_path, encoding="utf-8"))
-    mprefs = {"min_minutes": 900, "min_minutes_small": 300, "shrink_k": 900, "min_candidates_with_stats": 8}
-    mprefs.update(prefs.get("moneyball", {}))
-    df = fr.load()
-    mpath, ipath = os.path.join(DATA, "managed.csv"), os.path.join(DATA, "info.txt")
-    if do_export or not (os.path.exists(mpath) and os.path.exists(ipath)):
-        subprocess.run([sys.executable, "-m", "fmsave", "export", save, "managed-clubs", "--managed-club",
-                        "--format", "csv", "-o", mpath], capture_output=True, text=True)
-        open(ipath, "w", encoding="utf-8").write(
-            subprocess.run([sys.executable, "-m", "fmsave", "info", save], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout)
-    managed = pd.read_csv(mpath).iloc[0]
-    info = open(ipath, encoding="utf-8").read()
-    date = next((l.split(None, 3)[-1].strip() for l in info.splitlines() if l.startswith("In-game date")), "")
-    club_uid = int(managed.club_uid)
-    club_players = df[df.club_uid == club_uid]
-    team_id = club_players.sort_values("ability_current", ascending=False).iloc[0].team_id
-    first = club_players[club_players.team_id == team_id]
-    first = first[first.on_loan != True] if "on_loan" in first else first
-    slots = FORMATIONS[prefs["formation"]]
-    form, hist_minutes = read_history(save, club_uid, refresh=do_export)
-    use_form = hist_minutes >= 900
-    xi = best_xi(first, slots, prefs["min_pos_rating"], form if use_form else None, prefs.get("xi_override"))
-    xi_uids = {int(p.uid) for p in xi.values()}
-    balance_m = round(float(managed.balance) / 1e6, 1)
-    if prefs.get("xi_override"):
-        xi_basis = f"{len(prefs['xi_override'])} slot(s) pinned in prefs.json, the rest picked by " + ("recent matches + ability" if use_form else "ability")
-    elif use_form:
-        xi_basis = f"ability + recent form ({hist_minutes:,} minutes of match history)"
+def page_data(df, meta, prefs, season, mode):
+    """Everything the page shows, as one dict."""
+    team, club_uid = lineup(df, meta, prefs), meta["club_uid"]
+    mprefs = prefs["moneyball"]
+    if season is None:
+        money_note = "This save's season stats could not be read"
     else:
-        xi_basis = "ability only: no match history in the save yet (you can pin players in prefs.json)"
+        scored = score_season(df, season, prefs)
+        n = int((season.average_rating.notna() & (season.minutes >= mprefs["min_minutes"])).sum())
+        money_note = f"{n:,} players have at least {mprefs['min_minutes']} minutes of stats this season"
 
-    # ---- moneyball stats (league-wide) ----
-    stats = None; scored = {}; n_qual = 0
-    try:
-        stats = mb.aggregate(mb.export_history(save, refresh=do_export))
-        n_qual = int((stats.minutes >= mprefs["min_minutes"]).sum())
-        df["group"] = df.best_pos.str.lower().map(mb.POS_GROUP)
-        for g in ("GK", "DEF", "MID", "ATT"):
-            scored[g] = mb.score_group(stats, df, g, mprefs["min_minutes"], mprefs["shrink_k"])
-    except Exception as e:
-        print("moneyball stats unavailable:", e)
-    money_note = (f"{n_qual:,} players have at least {mprefs['min_minutes']} minutes of stats" if n_qual
-                  else f"No player has {mprefs['min_minutes']}+ minutes of stats yet, so ranking falls back to stars, age and price")
+    def embedded(pool):
+        """What the page holds for a slot: its best inside the preferences, and some just outside for the sliders."""
+        best, outside, unpriced = shortlist(pool, prefs)
+        return pd.concat([best.head(prefs["pool_per_slot"]), outside.head(prefs["pool_per_slot"] // 4)]), unpriced
 
-    # ---- roles ----
-    role_defaults = roles_lib.default_roles(slots)
-    for k, v in (prefs.get("roles") or {}).items():
-        role_defaults[int(k)].update(v)
-    k_oop = float(prefs.get("oop_weight", 0.5))
-    pref_ids = {int(k) for k in prefs["preferred_nations"]}
-    mv = prefs["max_value_m"]
-
-    def is_pref(d):
-        return bool(d["nid"] in pref_ids or any(sn in pref_ids for sn in d["second"]))
-
-    out_slots, used_a, used_m = [], set(), set()
-    for i, slot in enumerate(slots):
-        short, label, cols, x, y = slot
-        t = xi[i]
-        is_gk = cols == ["gk"]
-        attrs = fr.GK if is_gk else fr.OUTFIELD
-        group = mb.GROUP_BY_LABEL.get(label, "MID")
-        ap = attr_candidates(df, t, slot, attrs, prefs, used_a | xi_uids, club_uid, role_defaults[i], k_oop)
-        core = ap[ap.value_m <= mv].sort_values("base", ascending=False).head(prefs["pool_per_slot"])
-        stretch = ap[ap.value_m > mv].sort_values("base", ascending=False).head(prefs["pool_per_slot"] // 4)
-        ap = pd.concat([core, stretch]).sort_values("base", ascending=False)
-        used_a |= set(ap.head(prefs["per_slot"]).uid.astype(int))
-        cands = []
-        for _, c in ap.iterrows():
-            d = mini_player(c, balance_m, attrs)
-            d["match"] = round(float(c.match), 1); d["rest"] = round(float(c.rest), 1); d["base"] = round(float(c.base), 1)
-            d["pref"] = is_pref(d)
-            cands.append(d)
-        mcands, use_stats = [], False
-        if stats is not None:
-            mp, use_stats = money_candidates(df, t, slot, group, prefs, used_m | xi_uids, club_uid, stats, scored, mprefs)
-            core = mp[mp.value_m <= mv].sort_values("mbase", ascending=False).head(prefs["pool_per_slot"])
-            stretch = mp[mp.value_m > mv].sort_values("mbase", ascending=False).head(prefs["pool_per_slot"] // 4)
-            mp = pd.concat([core, stretch]).sort_values("mbase", ascending=False)
-            used_m |= set(mp.head(prefs["per_slot"]).uid.astype(int))
-            for _, c in mp.iterrows():
-                d = mini_player(c, balance_m)
-                u = int(c.uid)
-                srow = stats.loc[u] if u in stats.index else None
-                d["mins"] = int(c.mins)
-                d["prod"] = None if pd.isna(c["prod"]) else round(float(c["prod"]), 1)
-                d["rating"] = None if srow is None or pd.isna(srow.get("rating")) else round(float(srow["rating"]), 2)
-                d["has"] = bool(c.has_stats); d["mbase"] = round(float(c.mbase), 1); d["star_t"] = round(float(c.star_t), 3)
-                d["stats"] = stat_pack(u, scored.get(group), srow, group)
-                d["pref"] = is_pref(d)
-                mcands.append(d)
-        tu = int(t.uid)
-        trow = stats.loc[tu] if (stats is not None and tu in stats.index) else None
-        player = mini_player(t, balance_m, attrs)
-        player["mins"] = int(trow.minutes) if trow is not None else 0
-        player["stats"] = stat_pack(tu, scored.get(group), trow, group) if stats is not None else []
-        player["prod"] = None
-        if trow is not None and group in scored and tu in scored[group].index:
-            v = scored[group].loc[tu, "prod"]
-            player["prod"] = None if pd.isna(v) else round(float(v), 1)
-        out_slots.append({"i": i, "short": short, "label": label, "x": x, "y": y, "gk": is_gk, "group": group,
+    out_slots = []
+    for s in team["slots"]:
+        t, group, attrs = s["starter"], s["group"], fr.GK if s["gk"] else fr.OUTFIELD
+        rows, unpriced = embedded(attr_candidates(df, s, prefs, team["xi_uids"], club_uid))
+        cands = [{**mini_player(c, attrs), "match": round(c.match, 3), "rest": round(c.rest, 3), "pref": bool(c.pref)} for _, c in rows.iterrows()]
+        player = {**mini_player(t, attrs), "mins": 0, "stats": [], "prod": None}
+        mcands, use_stats, munpriced = [], False, 0
+        if season is not None:
+            pool, use_stats = money_candidates(df, s, prefs, team["xi_uids"], club_uid, season, scored)
+            rows, munpriced = embedded(pool)
+            for _, c in rows.iterrows():
+                rating = season.average_rating.get(c.uid)
+                mcands.append({**mini_player(c), "mins": int(c.minutes), "prod": None if pd.isna(c["prod"]) else round(c["prod"], 1),
+                               "rating": None if pd.isna(rating) else round(rating, 2), "has": bool(c.has_stats), "mbase": round(c.mbase, 3),
+                               "stats": stat_pack(c.uid, scored[group], season, group), "pref": bool(c.pref)})
+            if t.uid in season.index:
+                prod = scored[group].at[t.uid, "prod"]
+                player.update(mins=int(season.at[t.uid, "minutes"]), prod=None if pd.isna(prod) else round(prod, 1),
+                              stats=stat_pack(t.uid, scored[group], season, group))
+        out_slots.append({"i": s["i"], "label": s["label"], "x": s["x"], "y": s["y"], "group": group,
                           "player": player, "cands": cands, "mcands": mcands, "attr_names": attrs,
-                          "roles": role_defaults[i], "use_stats": use_stats,
-                          "metrics": [{"k": m[0], "label": m[1], "hib": m[2], "fmt": m[4]} for m in mb.METRICS[group]]})
-    bench = [mini_player(p, balance_m) for _, p in
-             first[~first.uid.isin(xi_uids)].sort_values("ability_current", ascending=False).iterrows()]
+                          "unpriced": unpriced, "munpriced": munpriced, "roles": s["roles"], "use_stats": use_stats,
+                          "metrics": [{"k": m[0], "label": m[1], "fmt": m[4]} for m in mb.METRICS[group]]})
+    bench = [mini_player(p) for _, p in team["squad"][~team["squad"].uid.isin(team["xi_uids"])].iterrows()]
 
-    data = {"mode": start_mode,
-            "meta": {"club": managed.club_short_name, "manager": "André Santos", "date": date, "balance": balance_m,
-                     "scouting": round(float(managed.scouting_budget_remaining) / 1e3), "formation": prefs["formation"],
-                     "generated": datetime.datetime.now().strftime("%d %b %Y %H:%M"), "save": os.path.basename(save),
-                     "xi_basis": xi_basis, "money_note": money_note},
+    return {"mode": mode,
+            "meta": {"club": meta["club"], "manager": meta["manager"], "date": meta["game_date"], "formation": prefs["formation"],
+                     "balance": None if meta["balance"] is None else round(meta["balance"] / 1e6, 1),
+                     "scouting": None if meta["scouting_left"] is None else round(meta["scouting_left"] / 1e3),
+                     "generated": datetime.datetime.now().strftime("%d %b %Y %H:%M"), "save": meta["save_name"],
+                     "xi_basis": team["basis"], "money_note": money_note},
             "prefs": {"max_age": prefs["max_age"], "max_value": prefs["max_value_m"], "nation_bonus": prefs["nation_bonus"],
-                      "per_slot": prefs["per_slot"], "strict": prefs["strict_nationality"], "oop_weight": k_oop,
-                      "pref_nations": sorted(prefs["preferred_nations"].values())},
+                      "per_slot": prefs["per_slot"], "pool_per_slot": prefs["pool_per_slot"], "strict": prefs["strict_nationality"],
+                      "oop_weight": prefs["oop_weight"], "pref_nations": sorted(prefs["preferred_nations"].values())},
             "roles": {"ip": roles_lib.IP, "oop": roles_lib.OOP}, "slots": out_slots, "bench": bench}
-    last_build_info.update({"date": date})
-    html = open(os.path.join(APP, "board_template.html"), encoding="utf-8").read()
-    html = html.replace("__DATA__", json.dumps(data, ensure_ascii=False, default=clean))
-    out = out or os.path.join(OUT, "recruitment_board.html")
-    open(out, "w", encoding="utf-8").write(html)
+
+
+def build(meta, out, mode):
+    """Write the page for a read save."""
+    data = page_data(fr.load(meta["dir"]), meta, load_prefs(meta["club"]), fr.load_season(meta["dir"]), mode)
+    with open(os.path.join(APP, "board_template.html"), encoding="utf-8") as f: html = f.read()
+    # "</" inside the data would end its <script> element early
+    html = html.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    with open(out, "w", encoding="utf-8") as f: f.write(html)
     print(f"Board written: {out} ({os.path.getsize(out) / 1e3:.0f} KB)")
-    print(f"  XI basis: {xi_basis}")
-    print(f"  Moneyball: {money_note}")
-    if open_after:
-        webbrowser.open("file:///" + out.replace("\\", "/"))
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--save"); ap.add_argument("--no-export", action="store_true")
-    ap.add_argument("--open", action="store_true"); ap.add_argument("-o", "--out")
-    ap.add_argument("--mode", choices=["attributes", "moneyball"], default="attributes", help="tab shown first")
-    ap.add_argument("--prefs", default=os.path.join(ROOT, "prefs.json"))
-    a = ap.parse_args()
-    build(a.save, not a.no_export, a.prefs, a.out, a.open, a.mode)
+    print(f"  XI basis: {data['meta']['xi_basis']}")
+    print(f"  Moneyball: {data['meta']['money_note']}")

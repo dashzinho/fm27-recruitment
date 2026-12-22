@@ -1,80 +1,61 @@
-"""Moneyball mode: rank players on production (season stats) + stars, never on attributes.
+"""Moneyball mode: rank players on this season's production, stars, age and value. No attributes, but not free of
+hidden information either: the stars are the save's hidden CA/PA, and the pool is cut on CA.
 
-Stats come from fmsave's `player-season-history --all` (league + cup + other, all seasons stored in the save).
-Per position group we turn per-90 production into percentiles against peers with enough minutes, then
-shrink toward average for small samples.
+Stats are fmsave's player-season-stats, the "overall" row: league, cup and continental matches of the current season,
+no friendlies and no internationals. Each per-90 number becomes a percentile against players of the same kind of
+position with enough minutes, shrunk toward average for small samples.
 """
-import os, subprocess, sys
 import numpy as np
 import pandas as pd
 
-from paths import APP, ROOT, DATA, OUT
-
-# group -> list of (key, label, higher_is_better, weight, fmt)
-METRICS = {
-    "GK": [("save_pct", "Save %", True, 1.5, "{:.0f}%"), ("xg_prev90", "xG prevented /90", True, 2.0, "{:+.2f}"),
-           ("ga90", "Goals conceded /90", False, 1.0, "{:.2f}"), ("rating", "Avg rating", True, 2.0, "{:.2f}")],
-    "DEF": [("tkl90", "Tackles won /90", True, 1.0, "{:.1f}"), ("int90", "Interceptions /90", True, 1.0, "{:.1f}"),
-            ("pw90", "Possession won /90", True, 1.0, "{:.1f}"), ("hdr90", "Headers won /90", True, 1.0, "{:.1f}"),
-            ("clr90", "Clearances /90", True, 0.6, "{:.1f}"), ("prog90", "Progressive passes /90", True, 1.0, "{:.1f}"),
-            ("pass_pct", "Pass completion", True, 0.8, "{:.0f}%"), ("rating", "Avg rating", True, 2.0, "{:.2f}")],
-    "MID": [("prog90", "Progressive passes /90", True, 1.2, "{:.1f}"), ("kp90", "Key passes /90", True, 1.0, "{:.2f}"),
-            ("xa90", "xA /90", True, 1.0, "{:.2f}"), ("pass_pct", "Pass completion", True, 0.8, "{:.0f}%"),
-            ("tkl90", "Tackles won /90", True, 1.0, "{:.1f}"), ("int90", "Interceptions /90", True, 0.8, "{:.1f}"),
-            ("pw90", "Possession won /90", True, 1.0, "{:.1f}"), ("drb90", "Dribbles /90", True, 0.6, "{:.1f}"),
-            ("rating", "Avg rating", True, 2.0, "{:.2f}")],
-    "ATT": [("npxg90", "npxG /90", True, 1.5, "{:.2f}"), ("xa90", "xA /90", True, 1.2, "{:.2f}"),
-            ("g90", "Goals /90", True, 1.0, "{:.2f}"), ("a90", "Assists /90", True, 0.8, "{:.2f}"),
-            ("kp90", "Key passes /90", True, 1.0, "{:.2f}"), ("drb90", "Dribbles /90", True, 0.8, "{:.1f}"),
-            ("sot90", "Shots on target /90", True, 0.6, "{:.2f}"), ("rating", "Avg rating", True, 2.0, "{:.2f}")],
+# (key, label, higher_is_better, weight, fmt); the keys are fmsave's column names
+_TACKLES = ("tackles_completed_per_90", "Tackles won /90", True, 1.0, "{:.1f}")
+_WON = ("possession_won_per_90", "Possession won /90", True, 1.0, "{:.1f}")
+_XA = ("expected_assists_per_90", "xA /90", True, 1.0, "{:.2f}")
+_PASSING = ("pass_completion_percent", "Pass completion", True, 0.8, "{:.0f}%")
+_RATING = ("average_rating", "Avg rating", True, 2.0, "{:.2f}")
+_MIDFIELD = [("progressive_passes_per_90", "Progressive passes /90", True, 1.2, "{:.1f}"),
+             ("key_passes_per_90", "Key passes /90", True, 1.0, "{:.2f}"), _XA, _PASSING, _TACKLES,
+             ("interceptions_per_90", "Interceptions /90", True, 0.8, "{:.1f}"), _WON,
+             ("dribbles_per_90", "Dribbles /90", True, 0.6, "{:.1f}"), _RATING]
+_ATTACK = [("non_penalty_expected_goals_per_90", "npxG /90", True, 1.5, "{:.2f}"),
+           ("expected_assists_per_90", "xA /90", True, 1.2, "{:.2f}"),
+           ("goals_per_90", "Goals /90", True, 1.0, "{:.2f}"), ("assists_per_90", "Assists /90", True, 0.8, "{:.2f}"),
+           ("key_passes_per_90", "Key passes /90", True, 1.0, "{:.2f}"),
+           ("dribbles_per_90", "Dribbles /90", True, 0.8, "{:.1f}"),
+           ("shots_on_target_per_90", "Shots on target /90", True, 0.6, "{:.2f}"), _RATING]
+METRICS = {                                   # peer group -> its metrics
+    "Goalkeepers": [("save_percent", "Save %", True, 1.5, "{:.0f}%"),
+                    ("expected_goals_prevented_per_90", "xG prevented /90", True, 2.0, "{:+.2f}"),
+                    ("goals_allowed_per_90", "Goals conceded /90", False, 1.0, "{:.2f}"), _RATING],
+    "Centre-backs": [_TACKLES, ("interceptions_per_90", "Interceptions /90", True, 1.0, "{:.1f}"), _WON,
+                     ("headers_won_per_90", "Headers won /90", True, 1.0, "{:.1f}"),
+                     ("clearances_per_90", "Clearances /90", True, 0.6, "{:.1f}"),
+                     ("progressive_passes_per_90", "Progressive passes /90", True, 1.0, "{:.1f}"), _PASSING, _RATING],
+    "Full-backs": [_TACKLES, ("interceptions_per_90", "Interceptions /90", True, 1.0, "{:.1f}"), _WON,
+                   ("progressive_passes_per_90", "Progressive passes /90", True, 1.0, "{:.1f}"),
+                   ("key_passes_per_90", "Key passes /90", True, 1.0, "{:.2f}"), _XA,
+                   ("dribbles_per_90", "Dribbles /90", True, 0.6, "{:.1f}"), _PASSING, _RATING],
+    "Holding midfielders": _MIDFIELD, "Central midfielders": _MIDFIELD,
+    "Wide players": _ATTACK, "Attacking midfielders": _ATTACK, "Strikers": _ATTACK,
 }
-GROUP_BY_LABEL = {"GK": "GK", "LB": "DEF", "RB": "DEF", "CB": "DEF", "LWB": "DEF", "RWB": "DEF",
-                  "DM": "MID", "CM": "MID", "LM": "MID", "RM": "MID",
-                  "AM": "ATT", "LW": "ATT", "RW": "ATT", "ST": "ATT"}
-POS_GROUP = {"gk": "GK", "dl": "DEF", "dc": "DEF", "dr": "DEF", "sw": "DEF", "wbl": "DEF", "wbr": "DEF",
-             "dm": "MID", "mc": "MID", "ml": "MID", "mr": "MID", "aml": "ATT", "amc": "ATT", "amr": "ATT", "stc": "ATT"}
-
-SUMS = ["minutes", "starts", "substitute_appearances", "goals", "assists", "expected_goals", "non_penalty_expected_goals",
-        "expected_assists", "key_passes", "dribbles", "shots_on_target", "progressive_passes", "tackles_completed",
-        "interceptions", "possession_won", "headers_won", "clearances", "passes_attempted", "passes_completed",
-        "expected_goals_prevented", "goals_allowed", "saves_held", "saves_parried", "saves_tipped", "shots_on_target_faced",
-        "clean_sheets"]
+POS_GROUP = {"gk": "Goalkeepers", "sw": "Centre-backs", "dc": "Centre-backs",
+             "dl": "Full-backs", "dr": "Full-backs", "wbl": "Full-backs", "wbr": "Full-backs",
+             "dm": "Holding midfielders", "mc": "Central midfielders", "amc": "Attacking midfielders",
+             "ml": "Wide players", "mr": "Wide players", "aml": "Wide players", "amr": "Wide players", "stc": "Strikers"}
+RATES = list(dict.fromkeys(m[0] for metrics in METRICS.values() for m in metrics))
+COLUMNS = ["player_uid", "kind", "minutes", "possession_won", *RATES]
 
 
-def export_history(save, refresh=True):
-    out = os.path.join(DATA, "hist_all.csv")
-    if not refresh and os.path.exists(out):
-        return out
-    r = subprocess.run([sys.executable, "-m", "fmsave", "export", save, "player-season-history", "--all",
-                        "--format", "csv", "-o", out], capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(r.stderr[-800:])
-    return out
-
-
-def aggregate(path):
-    """One row per player: totals over all stored seasons/competitions + derived per-90 stats."""
-    d = pd.read_csv(path, low_memory=False)
-    d = d[d.minutes > 0].copy()
-    for c in SUMS:
-        if c not in d: d[c] = 0
-    d["_rw"] = d.average_rating.fillna(0) * d.minutes
-    d["_rm"] = np.where(d.average_rating.notna(), d.minutes, 0)
-    g = d.groupby("player_uid")[SUMS + ["_rw", "_rm"]].sum()
-    m = g.minutes.clip(lower=1)
-    n90 = m / 90.0
-    out = pd.DataFrame({"minutes": g.minutes, "starts": g.starts})
-    out["rating"] = np.where(g._rm > 0, g._rw / g._rm.clip(lower=1), np.nan)
-    out["g90"] = g.goals / n90; out["a90"] = g.assists / n90
-    out["npxg90"] = g.non_penalty_expected_goals / n90; out["xa90"] = g.expected_assists / n90
-    out["kp90"] = g.key_passes / n90; out["drb90"] = g.dribbles / n90; out["sot90"] = g.shots_on_target / n90
-    out["prog90"] = g.progressive_passes / n90; out["tkl90"] = g.tackles_completed / n90
-    out["int90"] = g.interceptions / n90; out["pw90"] = g.possession_won / n90
-    out["hdr90"] = g.headers_won / n90; out["clr90"] = g.clearances / n90
-    out["pass_pct"] = np.where(g.passes_attempted > 0, 100 * g.passes_completed / g.passes_attempted.clip(lower=1), np.nan)
-    saves = g.saves_held + g.saves_parried + g.saves_tipped
-    out["save_pct"] = np.where(g.shots_on_target_faced > 0, 100 * saves / g.shots_on_target_faced.clip(lower=1), np.nan)
-    out["xg_prev90"] = g.expected_goals_prevented / n90; out["ga90"] = g.goals_allowed / n90
+def season_totals(d):
+    """One row per player: minutes and rates over his clubs this season. What the save does not hold stays empty."""
+    d = d[d.kind == "overall"].set_index("player_uid")
+    # Leagues the game only simulates in outline store invented numbers (20 passes per 90 for everyone, ratings near 7.2)
+    # and a zero for what was not counted, the ball won included. Those players keep their minutes and get no rates.
+    rates = d[RATES].astype(float).where(d.possession_won > 0)
+    played = rates.notna().mul(d.minutes, axis=0)
+    out = (rates.mul(d.minutes, axis=0).groupby(level=0).sum() / played.groupby(level=0).sum()).round(4)
+    out.insert(0, "minutes", d.minutes.groupby(level=0).sum())
     return out
 
 
@@ -83,26 +64,23 @@ def stars(v):
     return float(np.floor(np.clip(v, 0, 200) / 40 * 2 + 0.5) / 2)
 
 
-def score_group(df_stats, players, group, min_minutes, shrink_k):
-    """df_stats: aggregate table indexed by uid; players: df with uid + best group. Returns DataFrame
-    indexed by uid with columns: prod (0-100 shrunk), pct_<metric>, qualified."""
-    metrics = METRICS[group]
-    peers_uids = players[players.group == group].uid
-    s = df_stats[df_stats.index.isin(peers_uids)]
-    ref = s[s.minutes >= min_minutes]
-    res = pd.DataFrame(index=df_stats.index)
-    wsum = np.zeros(len(res)); acc = np.zeros(len(res)); cnt = np.zeros(len(res))
-    for key, label, hib, w, fmt in metrics:
-        if key not in df_stats or ref[key].notna().sum() < 20:
+def score_group(stats, players, group, min_minutes, shrink_k):
+    """stats: season_totals, indexed by uid; players: df with uid + group. Returns a DataFrame indexed by uid
+    with prod (0-100, shrunk) and pct_<metric>."""
+    peers = stats[stats.index.isin(players[players.group == group].uid) & (stats.minutes >= min_minutes)]
+    res = pd.DataFrame(index=stats.index)
+    wsum = np.zeros(len(res)); acc = np.zeros(len(res))
+    for key, label, hib, w, fmt in METRICS[group]:
+        ref = np.sort(peers[key].dropna().values)
+        if len(ref) < 20:
             res["pct_" + key] = np.nan; continue
-        vals = df_stats[key]
-        pct = vals.apply(lambda v: np.nan if pd.isna(v) else 100.0 * ((ref[key] < v).mean() + 0.5 * (ref[key] == v).mean()))
+        vals = stats[key].values
+        pct = 50.0 * (np.searchsorted(ref, vals, "left") + np.searchsorted(ref, vals, "right")) / len(ref)
         if not hib: pct = 100 - pct
+        pct = np.where(np.isnan(vals), np.nan, pct)
         res["pct_" + key] = pct
-        ok = pct.notna().values
-        acc += np.where(ok, pct.fillna(0).values * w, 0); wsum += np.where(ok, w, 0)
+        ok = ~np.isnan(pct)
+        acc += np.where(ok, pct, 0) * w; wsum += np.where(ok, w, 0)
     comp = np.where(wsum > 0, acc / np.maximum(wsum, 1e-9), np.nan)
-    mins = df_stats.minutes.values
-    res["prod"] = 50 + (comp - 50) * (mins / (mins + shrink_k))
-    res["ref_n"] = len(ref)
+    res["prod"] = 50 + (comp - 50) * (stats.minutes / (stats.minutes + shrink_k))
     return res
