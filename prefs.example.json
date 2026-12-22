@@ -1,0 +1,23 @@
+{
+  "formation": "4-2-3-1",
+  "max_age": 26,
+  "max_value_m": 45,
+  "min_pos_rating": 15,
+  "per_slot": 5,
+  "pool_per_slot": 40,
+  "max_ca_drop": 12,
+  "nation_bonus": 8,
+  "strict_nationality": false,
+  "preferred_nations": {},
+  "oop_weight": 0.5,
+  "roles": {},
+  "xi_override": {},
+  "clubs": {},
+  "moneyball": {
+    "min_minutes": 900,
+    "min_minutes_small": 300,
+    "shrink_k": 900,
+    "min_candidates_with_stats": 8
+  },
+  "save_dir": ""
+}

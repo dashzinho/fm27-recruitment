@@ -1,0 +1,9 @@
+[project]
+name = "fm27-recruitment"
+version = "1.0.0"
+description = "Replacement targets for your Football Manager 27 team, read from your save"
+requires-python = ">=3.12"
+dependencies = ["fmsave>=0.23", "numpy", "pandas", "scipy"]
+
+[tool.uv]
+package = false
