@@ -9,13 +9,15 @@ Save parsing is done by [fmsave](https://github.com/rhiever/fmsave) (read-only, 
 
 ## Run
 
+Get the code: **Code > Download ZIP** on GitHub and unpack it, or `git clone https://github.com/dashzinho/fm27-recruitment`. Open a terminal in that folder (Windows without a terminal: [start.bat](#one-click-mode-update-button)). Save your game once, so there is a save to read.
+
 Needs Python 3.12 or newer. With [uv](https://docs.astral.sh/uv/), which makes the project its own environment (`.venv`) and keeps it up to date:
 
 ```
 uv run fm27.py --open
 ```
 
-Without uv: `pip install "fmsave>=0.23" numpy pandas scipy`, then `python fm27.py --open`.
+Without uv: `pip install "fmsave>=0.23" numpy pandas scipy`, then `python fm27.py --open`; write `python` for `uv run` in every command below.
 
 It reads the newest save in the game's `games` folder (Documents on Windows, Application Support on a Mac; set `save_dir` in `prefs.json` for any other place) and builds `output/recruitment_board.html`. Reading a 246 MB save took under two minutes and up to 1.5 GB of memory; it works on a copy and at low priority, so the game can stay open. If the save, the code and your preferences are unchanged it says "Up to date" at once; a change to only the preferences or code rebuilds from what was read before.
 
@@ -25,7 +27,7 @@ Flags: `--force`, `--mode moneyball` (tab shown first), `--save <path>`, `--open
 
 ## Preferences (`prefs.json`)
 
-Copy `prefs.example.json` to `prefs.json` and change what you want; what you leave out keeps its default. `prefs.json` is not tracked by git.
+Copy `prefs.example.json` to `prefs.json` and change what you want; what you leave out keeps its default. Then run it again, or press **Update data**. The defaults suit a rich club: start with `max_value_m`. Write folders with `/`, not `\`. `prefs.json` is not tracked by git.
 
 | Key | Meaning |
 |---|---|
@@ -33,9 +35,9 @@ Copy `prefs.example.json` to `prefs.json` and change what you want; what you lea
 | `max_age`, `max_value_m` | candidate filters (age, the game's valuation in EUR millions) |
 | `preferred_nations`, `nation_bonus`, `strict_nationality` | nationality preference (ids -> names, e.g. `{"162": "Portugal"}`; ids are in `NATIONS` in `app/fm27_report.py`), ranking bonus or hard filter |
 | `oop_weight` | how much out-of-possession role fit counts (0-1) |
-| `roles` | per-slot role override, e.g. `{"1": {"ip": "Inverted Wing Back", "oop": "Track Back"}}` |
-| `xi_override` | pin players to slots, e.g. `{"0": "Diogo Costa"}` |
-| `clubs` | preferences for one club only, for several careers: `{"Club Name": {"formation": "4-3-3", "xi_override": {}}}` |
+| `roles` | per-slot role override, e.g. `{"1": {"ip": "Inverted Wing Back", "oop": "Track Back"}}`. Slots count from 0: goalkeeper, defence, midfield, attack, each from left to right. In 4-2-3-1: 0 GK, 1 LB, 2 and 3 CB, 4 RB, 5 and 6 DM, 7 LW, 8 AM, 9 RW, 10 ST |
+| `xi_override` | pin your players to the same slots, e.g. `{"0": "Diogo Costa"}` |
+| `clubs` | preferences for one club only, for several careers: `{"Club Name": {"formation": "4-3-3", "xi_override": {}}}`, named as `status` and the top of the page name it |
 | `moneyball` | minutes thresholds for the stats-based ranking |
 | `save_dir` | folder with your saves, if it is not the usual one |
 

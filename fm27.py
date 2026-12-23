@@ -16,7 +16,11 @@ Answers in the terminal, from the last save that was read (add --json for one li
     uv run fm27.py similar "Player Name" [--max-age 26]
     uv run fm27.py search --pos MC --min-ca 120
 """
-import argparse, copy, hashlib, importlib.util, json, os, re, sys, time, tomllib, webbrowser
+import sys
+if sys.version_info < (3, 12):
+    sys.exit("This needs Python 3.12 or newer, and this is Python %d.%d. Install a newer one from https://www.python.org/downloads/, "
+             'or uv (https://docs.astral.sh/uv/), which brings its own: uv run fm27.py' % sys.version_info[:2])
+import argparse, copy, hashlib, importlib.util, json, os, re, time, tomllib, webbrowser
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "app"))
