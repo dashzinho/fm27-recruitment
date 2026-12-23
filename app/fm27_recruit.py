@@ -2,7 +2,7 @@
 
 Each command returns a dict that fm27.py prints as a table or as JSON.
 """
-import os
+import datetime, os
 import numpy as np
 import pandas as pd
 
@@ -50,7 +50,7 @@ def find(df, name):
     if m.empty:
         m = df[df["name"].str.contains(name, case=False, regex=False)]
     if m.empty:
-        raise Problem(f"No player matching '{name}'")
+        raise Problem(f"No player matching '{name}'. Write it as the game does, accents included; a part of the name is enough.")
     m = m.sort_values("ability_current", ascending=False)
     return m.iloc[0], [f"{p['name']} ({int(p.age)}, {p.club})" for _, p in m.iloc[1:6].iterrows()]
 
@@ -86,6 +86,8 @@ def apply_filters(df, a):
     if a.min_ca is not None: df = df[df.ability_current >= a.min_ca]
     if a.min_pa is not None: df = df[df.ability_potential >= a.min_pa]
     if a.expiring_by:
+        try: datetime.date.fromisoformat(a.expiring_by)
+        except ValueError: raise Problem(f"--expiring-by needs a date like 2027-06-30, not '{a.expiring_by}'")
         df = df[pd.to_datetime(df.contract_end, errors="coerce") <= pd.Timestamp(a.expiring_by)]
     if a.nation is not None: df = df[df.nation_id == a.nation]
     if a.exclude_club: df = df[~df.club.str.contains(a.exclude_club, case=False, regex=False)]
@@ -131,7 +133,7 @@ def squad(df, season, club_uid, club=None, attributes=False):
     if club:
         m = df[df.club.str.lower() == club.lower()]
         if m.empty: m = df[df.club.str.contains(club, case=False, regex=False)]
-        if m.empty: raise Problem(f"No club matching '{club}'")
+        if m.empty: raise Problem(f"No club matching '{club}'. Write it as the game does, accents included; a part of the name is enough.")
         club_uid = m.sort_values("ability_current", ascending=False).iloc[0].club_uid
     rows = []
     for _, p in first_team(df, club_uid).iterrows():

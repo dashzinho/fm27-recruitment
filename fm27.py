@@ -106,13 +106,17 @@ def serve(a):
 
 
 # ---- answers ----
+def newest_save():
+    """The newest save, or None and why there is none."""
+    try: return reader.newest_save(), None
+    except Problem as e: return None, str(e)
+
+
 def status():
-    metas = reader.cached()
-    try: newest = reader.newest_save()
-    except Problem: newest = None
+    metas, (newest, none) = reader.cached(), newest_save()
     return {"reads": [{"club": m["club"], "manager": m["manager"], "game_date": m["game_date"], "read_at": m["read_at"],
                        "save": m["save_name"], "build": m["build"], "fmsave": m["fmsave"], "missing": m["missing"]} for m in metas],
-            "newest_save": newest and os.path.basename(newest), "newest_save_read": bool(newest and reader.read_of(newest)),
+            "newest_save": newest and os.path.basename(newest), "no_save": none, "newest_save_read": bool(newest and reader.read_of(newest)),
             "game_running": reader.game_running(), "fmsave": reader.fmsave_version(), "packages_problem": packages_problem(),
             "last_read_error": reader.last_error()}
 
@@ -125,9 +129,9 @@ def answer(a):
     meta = reader.current()
     age = {"club": meta["club"], "game_date": meta["game_date"], "read_at": meta["read_at"], "stale": meta["stale"]}
     if meta["stale"]:
-        error = reader.last_error()
-        age["stale_note"] = "The newest save has not been read. " + (f"The last try failed: {error['message']}" if error
-                                                                     else "Run fm27.py without a command to read it.")
+        error, (newest, none) = reader.last_error(), newest_save()
+        age["stale_note"] = none or "The newest save has not been read. " + (f"The last try failed: {error['message']}" if error
+                                                                             else "Run fm27.py without a command to read it.")
     df = fr.load(meta["dir"])
     if a.cmd == "squad": found = fr.squad(df, fr.load_season(meta["dir"]), meta["club_uid"], a.club, a.attributes)
     elif a.cmd == "similar": found = fr.similar(df, a)
@@ -174,7 +178,7 @@ def parser():
         p.add_argument("--max-wage", type=float, help="max weekly wage, thousands")
         p.add_argument("--min-ca", type=int); p.add_argument("--min-pa", type=int)
         p.add_argument("--expiring-by", help="contract end on/before YYYY-MM-DD")
-        p.add_argument("--nation", type=int, help="nation_id"); p.add_argument("--exclude-club")
+        p.add_argument("--nation", type=int, help="nation id, from NATIONS in app/fm27_report.py (162 is Portugal)"); p.add_argument("--exclude-club")
         p.add_argument("--free-only", action="store_true"); p.add_argument("--top", type=int, default=25)
 
     command("status", "which saves are read, and whether the newest one is")

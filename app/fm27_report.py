@@ -256,6 +256,7 @@ def targets(df, meta, prefs, label, mode, top):
             extra = ({"production": round(p["prod"]) if p.has_stats else None, "minutes_with_stats": int(p.minutes_with_stats)} if mode == "moneyball"
                      else {"match": round(p.match)})
             r["targets"].append({**fr.row(p), "score": round(p.score), **extra})
+        if not r["targets"]: r["nobody"] = "No player fits. Allow a higher age or value: --max-age, --max-value, or max_age and max_value_m in prefs.json"
         out.append(r)
     answer = {"mode": mode, "max_age": prefs["max_age"], "max_value_m": prefs["max_value_m"], "xi_basis": team["basis"],
               "value_note": fr.VALUE_NOTE, "slots": out}

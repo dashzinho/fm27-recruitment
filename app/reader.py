@@ -27,9 +27,11 @@ def newest_save(path=None):
     dirs = [mine] if mine else SAVE_DIRS
     files = [f for d in dirs for f in glob.glob(os.path.join(os.path.expanduser(d), "*.fm"))
              if "overwrite backup" not in f.lower()]
+    if not files and mine:
+        raise Problem(f'No .fm save found in {mine}. Correct "save_dir" in prefs.json: the folder with your saves.')
     if not files:
-        raise Problem("No .fm save found in " + (mine or "the usual Football Manager 27 folders") +
-                      '. Set "save_dir" in prefs.json to the folder with your saves.')
+        raise Problem("No .fm save found in " + " or ".join(os.path.expanduser(d) for d in dirs) + ". Save your game there, or copy "
+                      'prefs.example.json to prefs.json and set "save_dir" in it to the folder with your saves, written with / and not \\.')
     return max(files, key=os.path.getmtime)
 
 
@@ -80,7 +82,7 @@ def current():
     if found: return {**found, "stale": False}
     last = cached()
     if not last:
-        raise Problem("No save has been read yet. Run fm27.py first.")
+        raise Problem("No save has been read yet. Read yours first: uv run fm27.py (without uv: python fm27.py).")
     return {**last[0], "stale": True}
 
 
@@ -93,6 +95,8 @@ def _fmsave(build, *args):
     if not r.returncode:
         return r.stdout
     said = (r.stderr.strip().splitlines() or ["no message"])[-1].removeprefix("fmsave: error: ")
+    if "not a Football Manager save" in said:
+        raise Problem(f"{said}. Save again in the game, or read another one: uv run fm27.py --save <path>")
     if r.returncode == 3:                                        # fmsave: not a save it knows, or a check failed
         raise UnknownLayout(f"fmsave {fmsave_version()} cannot read this save (game build {build or 'unknown'}: {said}). "
                             f"The game was probably updated. Try a newer fmsave: {upgrade_command()}")
@@ -102,7 +106,7 @@ def _fmsave(build, *args):
 def _read_into(work, save):
     import pandas as pd
     import fm27_moneyball as mb, fm27_recruit as fr
-    copy = os.path.join(work, "copy.fm")
+    copy = os.path.join(work, os.path.basename(save))            # fmsave names the file in what it says
     before = signature(save)
     try: shutil.copyfile(save, copy)
     except OSError as e:

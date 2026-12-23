@@ -67,6 +67,30 @@ class Reading(unittest.TestCase):
         with self.assertRaises(Problem) as e: update()
         self.assertIn("If the game is saving", str(e.exception)); self.assertNotIn("--upgrade", str(e.exception))
 
+    def test_no_save_says_where_it_looked_and_what_to_do(self):
+        with self.assertRaisesRegex(Problem, 'No .fm save found in .*saves. Correct "save_dir"'): update()
+        self.assertIn("Correct", fm27.status()["no_save"])
+        lg.prefs(save_dir=""); usual, reader.SAVE_DIRS = reader.SAVE_DIRS, [lg.SAVES]
+        self.addCleanup(setattr, reader, "SAVE_DIRS", usual)
+        with self.assertRaises(Problem) as e: update()
+        self.assertIn(lg.SAVES, str(e.exception)); self.assertIn("copy prefs.example.json to prefs.json", str(e.exception))
+
+    def test_a_file_that_is_no_save_does_not_ask_for_a_newer_fmsave(self):
+        lg.put_save("broken.fm"); lg.fail({"info": [3, "broken.fm is not a Football Manager save"]})
+        with self.assertRaises(Problem) as e: update()
+        self.assertIn("broken.fm is not a Football Manager save", str(e.exception))
+        self.assertIn("--save", str(e.exception)); self.assertNotIn("upgrade", str(e.exception))
+
+    def test_fmsave_sees_the_save_under_its_own_name(self):
+        lg.put_save("mine.fm"); seen = []; real = reader._fmsave
+        self.addCleanup(setattr, reader, "_fmsave", real)
+        reader._fmsave = lambda build, *args: seen.append(args) or real(build, *args)
+        update(); self.assertEqual(os.path.basename(seen[0][-1]), "mine.fm")
+
+    def test_a_save_read_from_elsewhere_is_not_called_unread(self):
+        path = lg.put_save(); other = os.path.join(lg.DATA, "other.fm"); shutil.move(path, other); update("--save", other)
+        self.assertIn("No .fm save found", fm27.answer(fm27.parser().parse_args(["search"]))["stale_note"])
+
     def test_no_managed_club(self):
         lg.put_save(club=None)
         with self.assertRaisesRegex(Problem, "no managed club"): update()
@@ -294,6 +318,12 @@ class CommandLine(unittest.TestCase):
     def test_a_problem_is_json_too(self):
         code, out = cli("targets", "--slot", "XX", "--json")
         self.assertEqual((code, json.loads(out)["ok"]), (1, False)); self.assertIn("Positions: GK, LB", json.loads(out)["error"])
+
+    def test_a_wrong_word_or_an_empty_answer_says_what_to_change(self):
+        for args, said in ((["similar", "Lukic"], "accents included"), (["squad", "--club", "Nowhere"], "accents included"),
+                           (["search", "--expiring-by", "June"], "a date like 2027-06-30")):
+            with self.subTest(args), self.assertRaisesRegex(Problem, said): fm27.answer(fm27.parser().parse_args(args))
+        self.assertIn("nobody: No player fits. Allow a higher age", cli("targets", "--slot", "ST", "--max-age", "15")[1])
 
     def test_status(self):
         found = json.loads(cli("status", "--json")[1])
