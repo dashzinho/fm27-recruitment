@@ -231,10 +231,13 @@ const stars = (v, cls = '') => `<span class="stars ${cls}" style="--v:${v}" titl
 const DEFAULTS = {slot: 0, mode: D.mode === 'moneyball' ? 'money' : 'attr', age: P.max_age, val: P.max_value, pa: 0, psr: 0, sort: 'fit',
   bonus: true, strict: P.strict, afford: false, expiring: false, onlystats: false, oop: Math.round(P.oop_weight * 100), roles: {}};
 let S = JSON.parse(JSON.stringify(DEFAULTS));
-// what was set on the page holds until prefs.json, --mode or the club changes: it would hide the change
-const MADE_FOR = JSON.stringify([M.club, M.formation, DEFAULTS, D.slots.map(s => s.roles)]);
-try { const kept = JSON.parse(localStorage.getItem('fm27board2') || '{}'); if (kept.made_for === MADE_FOR) Object.assign(S, kept.set, {slot: 0}); } catch (e) {}
-const save = () => { try { localStorage.setItem('fm27board2', JSON.stringify({made_for: MADE_FOR, set: S})); } catch (e) {} };
+// each thing set on the page is kept, per club, until its own default changes in prefs.json or --mode: it would hide the change
+const FROM = {...DEFAULTS, roles: [M.formation, D.slots.map(s => s.roles)]}, KEPT = 'fm27board2 ' + M.club;
+try {
+  const kept = JSON.parse(localStorage.getItem(KEPT)) || {from: FROM, set: JSON.parse(localStorage.getItem('fm27board2'))};   // the second: from before it was per club
+  for (const k in kept.set) if (k !== 'slot' && JSON.stringify(kept.from[k]) === JSON.stringify(FROM[k])) S[k] = kept.set[k];
+} catch (e) {}
+const save = () => { try { localStorage.setItem(KEPT, JSON.stringify({from: FROM, set: S})); localStorage.removeItem('fm27board2'); } catch (e) {} };
 const open = new Set();
 const isMoney = () => S.mode === 'money';
 
