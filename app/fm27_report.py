@@ -81,11 +81,11 @@ def best_xi(squad, slots, form, pins):
     chosen, unmatched, free_slots = {}, [], list(range(len(slots)))
     pool = squad.copy()
     for k, name in pins.items():
-        k = int(k); m = pool[pool.name.str.contains(name, case=False, regex=False)]
-        if len(m) and k in free_slots:
-            chosen[k] = m.iloc[0]; free_slots.remove(k); pool = pool[pool.uid != m.iloc[0].uid]
+        m = pool[pool.name.str.contains(str(name), case=False, regex=False)]
+        if len(m) and k in map(str, free_slots):
+            k = int(k); chosen[k] = m.iloc[0]; free_slots.remove(k); pool = pool[pool.uid != m.iloc[0].uid]
         else:
-            unmatched.append(name)
+            unmatched.append(str(name))
     cost = np.zeros((len(free_slots), len(pool)))
     for a, i in enumerate(free_slots):
         cols = slots[i][2]
@@ -98,6 +98,23 @@ def best_xi(squad, slots, form, pins):
     for a, j in zip(r, c):
         chosen[free_slots[a]] = pool.iloc[j]
     return chosen, unmatched
+
+
+def slot_numbers(layout): return ", ".join(f"{i} {label}" for i, (_, label, *_) in enumerate(layout))
+
+
+def my_roles(layout, mine):
+    """The default roles, with those of prefs.json on top."""
+    roles = roles_lib.default_roles(layout)
+    for k, v in mine.items():
+        if k not in map(str, range(len(layout))) or not isinstance(v, dict):
+            raise Problem(f'"roles" in prefs.json goes from slot number to roles, like {{"1": {{"ip": "Wing Back"}}}}, not "{k}": {json.dumps(v)}. '
+                          "Slots: " + slot_numbers(layout))
+        for phase, lib in (("ip", roles_lib.IP), ("oop", roles_lib.OOP)):
+            if phase in v and v[phase] not in lib:
+                raise Problem(f'"roles" in prefs.json: there is no {phase} role {json.dumps(v[phase])}. Use one of: ' + ", ".join(lib))
+        roles[int(k)].update(v)
+    return roles
 
 
 def lineup(df, meta, prefs):
@@ -115,9 +132,8 @@ def lineup(df, meta, prefs):
     basis = f"ability + recent form ({minutes:,} minutes of match history)" if use_form else "ability only: no match history in the save yet"
     if len(pins) > len(unmatched): basis = f"{len(pins) - len(unmatched)} pinned in prefs.json, the rest by " + basis
     if unmatched: basis += "; pinned in prefs.json but not placed (not in this squad, or a slot that does not exist): " + ", ".join(unmatched)
-    roles = roles_lib.default_roles(layout)
-    for k, v in prefs["roles"].items():
-        roles[int(k)].update(v)
+    if unmatched: basis += ". Slots: " + slot_numbers(layout)
+    roles = my_roles(layout, prefs["roles"])
     slots = [{"i": i, "label": label, "cols": cols, "x": x, "y": y, "gk": cols == ["gk"], "group": mb.POS_GROUP[cols[0]],
               "starter": xi[i], "roles": roles[i]} for i, (_, label, cols, x, y) in enumerate(layout)]
     return {"slots": slots, "squad": squad, "xi_uids": {int(p.uid) for p in xi.values()}, "basis": basis}

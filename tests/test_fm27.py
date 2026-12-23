@@ -98,6 +98,43 @@ class Reading(unittest.TestCase):
         with self.assertRaisesRegex(Problem, r"0\.12\.0 is too old.*uv run fm27\.py"): update()
 
 
+class Preferences(unittest.TestCase):
+    """What a person gets wrong in prefs.json is said in words, with what to write instead."""
+    def setUp(self): lg.fresh(); lg.put_save(); self.addCleanup(lg.prefs)
+
+    def write(self, text, encoding="utf-8"):
+        with open(lg.MINE, "w", encoding=encoding) as f: f.write(text)
+
+    def test_a_file_that_is_not_json(self):
+        for text, said in ((r'{"save_dir": "C:\Users\me\saves"}', "Write folders with /"), ('{"max_age": 24,}', "none after the last")):
+            with self.subTest(text):
+                self.write(text)
+                with self.assertRaisesRegex(Problem, "prefs.json cannot be read.*" + said): update()
+
+    def test_notepads_byte_order_mark_is_no_problem(self):
+        self.write('{"max_age": 24}', "utf-8-sig"); self.assertEqual(load_prefs()["max_age"], 24)
+
+    def test_a_value_of_the_wrong_kind(self):
+        for mine, said in (({"max_age": "24"}, '"max_age" in prefs.json has to be a number, not "24"'), ({"max_value_m": None}, "a number, not null"),
+                           ({"strict_nationality": "yes"}, "true or false"), ({"moneyball": {"min_minutes": "9"}}, '"min_minutes" in "moneyball"'),
+                           ({"preferred_nations": ["Portugal"]}, "a group in"), ({"preferred_nations": {"Portugal": "162"}}, "from id to name"),
+                           ({"clubs": {"Club 1": {"max_age": "24"}}}, '"clubs" > "Club 1"'), ([], "prefs.json has to be a group")):
+            with self.subTest(mine):
+                write_json(lg.MINE, mine)
+                with self.assertRaises(Problem) as e: load_prefs("Club 1")
+                self.assertIn(said, str(e.exception))
+
+    def test_roles_and_pins_that_name_no_slot_or_role(self):
+        for roles, said in (({"LB": {"ip": "Wing Back"}}, "Slots: 0 GK, 1 LB"), ({"11": {"ip": "Wing Back"}}, "Slots: 0 GK, 1 LB"),
+                            ({"1": "Wing Back"}, "Slots: 0 GK"), ({"1": {"ip": "Wingback"}}, "no ip role \"Wingback\". Use one of: Goalkeeper")):
+            with self.subTest(roles):
+                lg.prefs(roles=roles)
+                with self.assertRaises(Problem) as e: update()
+                self.assertIn(said, str(e.exception))
+        lg.prefs(xi_override={"LB": "Player 102"})
+        self.assertIn("not placed (not in this squad, or a slot that does not exist): Player 102. Slots: 0 GK, 1 LB", update())
+
+
 class SeasonStats(unittest.TestCase):
     def totals(self, *rows): return mb.season_totals(pd.DataFrame(rows, columns=mb.COLUMNS))
 
