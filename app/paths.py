@@ -24,7 +24,6 @@ def write_json(path, data):
 
 def load_prefs(club=None):
     """prefs.json over the defaults in prefs.example.json; its "clubs" entry for this club goes on top."""
-    base = read_json(DEFAULTS)
-    mine = read_json(PREFS) if os.path.exists(PREFS) else {}
-    prefs = {**base, **mine, "moneyball": {**base["moneyball"], **mine.get("moneyball", {})}}
-    return {**prefs, **prefs["clubs"].get(club, {})}
+    def over(base, mine): return {**base, **mine, "moneyball": {**base["moneyball"], **mine.get("moneyball", {})}}
+    prefs = over(read_json(DEFAULTS), read_json(PREFS) if os.path.exists(PREFS) else {})
+    return over(prefs, prefs["clubs"].get(club, {}))

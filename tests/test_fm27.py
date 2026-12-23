@@ -173,8 +173,12 @@ class Ranking(unittest.TestCase):
         self.assertEqual(team["slots"][10]["starter"]["name"], "Player 119"); self.assertIn("Somebody Else", team["basis"])
 
     def test_preferences_of_one_club(self):
-        lg.prefs(formation="4-4-2", clubs={"Club 2": {"formation": "3-5-2"}}); self.addCleanup(lg.prefs)
-        self.assertEqual((load_prefs("Club 1")["formation"], load_prefs("Club 2")["formation"]), ("4-4-2", "3-5-2"))
+        lg.prefs(formation="4-4-2", clubs={"Club 2": {"formation": "3-5-2", "moneyball": {"min_minutes": 500}}},
+                 moneyball={"min_minutes": 700, "shrink_k": 400}); self.addCleanup(lg.prefs)
+        one, two = load_prefs("Club 1"), load_prefs("Club 2")
+        self.assertEqual((one["formation"], two["formation"]), ("4-4-2", "3-5-2"))
+        self.assertEqual((one["moneyball"]["min_minutes"], two["moneyball"]["min_minutes"]), (700, 500))
+        self.assertEqual((two["moneyball"]["shrink_k"], two["moneyball"]["min_minutes_small"]), (400, 300))   # his own, then the default
 
     def test_moneyball_ranks_on_this_seasons_stats(self):
         r = rep.targets(self.df, self.meta, self.prefs, "ST", "moneyball", 5)
