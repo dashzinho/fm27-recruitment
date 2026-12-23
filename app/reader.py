@@ -28,7 +28,7 @@ def newest_save(path=None):
     files = [f for d in dirs for f in glob.glob(os.path.join(os.path.expanduser(d), "*.fm"))
              if "overwrite backup" not in f.lower()]
     if not files and mine:
-        raise Problem(f'No .fm save found in {mine}. Correct "save_dir" in prefs.json: the folder with your saves.')
+        raise Problem(f'No .fm save found in {mine}. Correct "save_dir" in prefs.json: the folder with your saves, written with / and not \\.')
     if not files:
         raise Problem("No .fm save found in " + " or ".join(os.path.expanduser(d) for d in dirs) + ". Save your game there, or copy "
                       'prefs.example.json to prefs.json and set "save_dir" in it to the folder with your saves, written with / and not \\.')

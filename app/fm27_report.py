@@ -111,7 +111,7 @@ def my_roles(layout, mine):
             raise Problem(f'"roles" in prefs.json goes from slot number to roles, like {{"1": {{"ip": "Wing Back"}}}}, not "{k}": {json.dumps(v)}. '
                           "Slots: " + slot_numbers(layout))
         for phase, lib in (("ip", roles_lib.IP), ("oop", roles_lib.OOP)):
-            if phase in v and v[phase] not in lib:
+            if phase in v and v[phase] not in list(lib):
                 raise Problem(f'"roles" in prefs.json: there is no {phase} role {json.dumps(v[phase])}. Use one of: ' + ", ".join(lib))
         roles[int(k)].update(v)
     return roles
@@ -256,7 +256,9 @@ def targets(df, meta, prefs, label, mode, top):
             extra = ({"production": round(p["prod"]) if p.has_stats else None, "minutes_with_stats": int(p.minutes_with_stats)} if mode == "moneyball"
                      else {"match": round(p.match)})
             r["targets"].append({**fr.row(p), "score": round(p.score), **extra})
-        if not r["targets"]: r["nobody"] = "No player fits. Allow a higher age or value: --max-age, --max-value, or max_age and max_value_m in prefs.json"
+        if not r["targets"]:
+            r["nobody"] = "No player fits. Allow a higher age or value: --max-age, --max-value, or max_age and max_value_m in prefs.json"
+            if prefs["strict_nationality"]: r["nobody"] += "; or set strict_nationality to false there: only players of preferred_nations count now"
         out.append(r)
     answer = {"mode": mode, "max_age": prefs["max_age"], "max_value_m": prefs["max_value_m"], "xi_basis": team["basis"],
               "value_note": fr.VALUE_NOTE, "slots": out}

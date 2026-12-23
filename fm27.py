@@ -133,7 +133,7 @@ def answer(a):
     meta = reader.current()
     age = {"club": meta["club"], "game_date": meta["game_date"], "read_at": meta["read_at"], "stale": meta["stale"]}
     if meta["stale"]:
-        error, (newest, none) = reader.last_error(), newest_save()
+        error, none = reader.last_error(), newest_save()[1]
         age["stale_note"] = none or "The newest save has not been read. " + (f"The last try failed: {error['message']}" if error
                                                                              else "Run fm27.py without a command to read it.")
     df = fr.load(meta["dir"])

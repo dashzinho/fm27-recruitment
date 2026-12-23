@@ -35,7 +35,7 @@ Copy `prefs.example.json` to `prefs.json` and change what you want; what you lea
 | `max_age`, `max_value_m` | candidate filters (age, the game's valuation in EUR millions) |
 | `preferred_nations`, `nation_bonus`, `strict_nationality` | nationality preference (ids -> names, e.g. `{"162": "Portugal"}`; ids are in `NATIONS` in `app/fm27_report.py`), ranking bonus or hard filter |
 | `oop_weight` | how much out-of-possession role fit counts (0-1) |
-| `roles` | per-slot role override, e.g. `{"1": {"ip": "Inverted Wing Back", "oop": "Track Back"}}`. Slots count from 0: goalkeeper, defence, midfield, attack, each from left to right. In 4-2-3-1: 0 GK, 1 LB, 2 and 3 CB, 4 RB, 5 and 6 DM, 7 LW, 8 AM, 9 RW, 10 ST |
+| `roles` | per-slot role override, e.g. `{"1": {"ip": "Inverted Wing Back", "oop": "Track Back"}}`. Slots count from 0: goalkeeper, defence, midfield, attack, each from left to right, the striker last. In 4-2-3-1: 0 GK, 1 LB, 2 and 3 CB, 4 RB, 5 and 6 DM, 7 LW, 8 AM, 9 RW, 10 ST |
 | `xi_override` | pin your players to the same slots, e.g. `{"0": "Diogo Costa"}` |
 | `clubs` | preferences for one club only, for several careers: `{"Club Name": {"formation": "4-3-3", "xi_override": {}}}`, named as `status` and the top of the page name it |
 | `moneyball` | minutes thresholds for the stats-based ranking |

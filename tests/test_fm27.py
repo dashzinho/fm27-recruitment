@@ -151,7 +151,8 @@ class Preferences(unittest.TestCase):
 
     def test_roles_and_pins_that_name_no_slot_or_role(self):
         for roles, said in (({"LB": {"ip": "Wing Back"}}, "Slots: 0 GK, 1 LB"), ({"11": {"ip": "Wing Back"}}, "Slots: 0 GK, 1 LB"),
-                            ({"1": "Wing Back"}, "Slots: 0 GK"), ({"1": {"ip": "Wingback"}}, "no ip role \"Wingback\". Use one of: Goalkeeper")):
+                            ({"1": "Wing Back"}, "Slots: 0 GK"), ({"1": {"ip": "Wingback"}}, "no ip role \"Wingback\". Use one of: Goalkeeper"),
+                            ({"1": {"ip": ["Wing Back"]}}, "no ip role [\"Wing Back\"]")):
             with self.subTest(roles):
                 lg.prefs(roles=roles)
                 with self.assertRaises(Problem) as e: update()
@@ -271,8 +272,9 @@ class Ranking(unittest.TestCase):
         data = rep.page_data(self.df, {**self.meta, **meta}, prefs, fr.load_season(self.meta["dir"]), mode)
         script = next(s for s in re.findall(r"<script>(.*?)</script>", text(lg.HOME, "app", "board_template.html"), re.S) if "function rank" in s)
         script = script[:script.index("/* ---------- render ---------- */")]
-        page = "let kept = %s; const document = {getElementById: () => ({textContent: %s})}, localStorage = {getItem: () => kept, setItem: (k, v) => { kept = v; }};\n" % (
-            json.dumps(kept), json.dumps(json.dumps(data)))
+        page = """const kept = %s, document = {getElementById: () => ({textContent: %s})};
+            const localStorage = {getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; }, removeItem: k => { delete kept[k]; }};\n""" % (
+            json.dumps(kept or {}), json.dumps(json.dumps(data)))
         r = subprocess.run(["node", "-"], input=page + script + "\nconsole.log(JSON.stringify(%s))" % js, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr[:800])
         return json.loads(r.stdout), data
@@ -282,9 +284,17 @@ class Ranking(unittest.TestCase):
         kept, _ = self.page(self.prefs, "(S.age = 20, S.roles = {1: {ip: 'Full Back'}}, S.mode = 'money', save(), kept)")
         seen = "[S.age, S.mode, Object.keys(S.roles).length]"
         self.assertEqual(self.page(self.prefs, seen, kept)[0], [20, "money", 1])
-        self.assertEqual(self.page({**self.prefs, "max_age": 30}, seen, kept)[0], [30, "attr", 0])
-        self.assertEqual(self.page({**self.prefs, "formation": "4-4-2"}, seen, kept)[0], [26, "attr", 0])
-        self.assertEqual(self.page(self.prefs, seen, kept, club="Another")[0], [26, "attr", 0])
+        self.assertEqual(self.page({**self.prefs, "max_age": 30}, seen, kept)[0], [30, "money", 1])               # the rest stays
+        self.assertEqual(self.page({**self.prefs, "formation": "4-4-2"}, seen, kept)[0], [20, "money", 0])
+        self.assertEqual(self.page(self.prefs, seen, kept, mode="moneyball")[0], [20, "money", 1])
+        both, _ = self.page(self.prefs, "(S.age = 22, save(), kept)", kept, club="Another")
+        self.assertEqual(self.page(self.prefs, seen, both, club="Another")[0], [22, "attr", 0])
+        self.assertEqual(self.page(self.prefs, seen, both)[0], [20, "money", 1])                 # the first career keeps its own
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_what_an_older_page_kept_is_taken_over_once(self):
+        old = {"fm27board2": json.dumps({"slot": 3, "age": 21, "roles": {"1": {"ip": "Full Back"}}})}
+        self.assertEqual(self.page(self.prefs, "[S.age, S.slot, S.roles[1].ip, (save(), Object.keys(kept))]", old)[0], [21, 0, "Full Back", ["fm27board2 Club 1"]])
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_a_club_in_debt(self):
@@ -341,9 +351,11 @@ class CommandLine(unittest.TestCase):
 
     def test_a_wrong_word_or_an_empty_answer_says_what_to_change(self):
         for args, said in ((["similar", "Lukic"], "accents included"), (["squad", "--club", "Nowhere"], "accents included"),
-                           (["search", "--expiring-by", "June"], "a date like 2027-06-30")):
+                           (["search", "--expiring-by", "June"], "a date like 2027-06-30"), (["search", "--expiring-by", "2027-W26-3"], "a date like 2027-06-30")):
             with self.subTest(args), self.assertRaisesRegex(Problem, said): fm27.answer(fm27.parser().parse_args(args))
         self.assertIn("nobody: No player fits. Allow a higher age", cli("targets", "--slot", "ST", "--max-age", "15")[1])
+        lg.prefs(strict_nationality=True); self.addCleanup(lg.prefs)
+        self.assertIn("set strict_nationality to false", cli("targets", "--slot", "ST")[1])
 
     def test_status(self):
         found = json.loads(cli("status", "--json")[1])

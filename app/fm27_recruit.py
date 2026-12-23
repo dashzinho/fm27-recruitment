@@ -86,9 +86,9 @@ def apply_filters(df, a):
     if a.min_ca is not None: df = df[df.ability_current >= a.min_ca]
     if a.min_pa is not None: df = df[df.ability_potential >= a.min_pa]
     if a.expiring_by:
-        try: datetime.date.fromisoformat(a.expiring_by)
+        try: day = datetime.datetime.strptime(a.expiring_by, "%Y-%m-%d")
         except ValueError: raise Problem(f"--expiring-by needs a date like 2027-06-30, not '{a.expiring_by}'")
-        df = df[pd.to_datetime(df.contract_end, errors="coerce") <= pd.Timestamp(a.expiring_by)]
+        df = df[pd.to_datetime(df.contract_end, errors="coerce") <= day]
     if a.nation is not None: df = df[df.nation_id == a.nation]
     if a.exclude_club: df = df[~df.club.str.contains(a.exclude_club, case=False, regex=False)]
     if a.free_only: df = df[df.club_uid.isna()]
