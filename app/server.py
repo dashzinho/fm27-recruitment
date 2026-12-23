@@ -74,15 +74,18 @@ def serve(root, html_path, refresh_cmd, port, open_browser, failed=""):
             threading.Thread(target=run, daemon=True).start()
             return self._json(202, {"started": True})
 
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = os.name != "nt"                    # on Windows it would share a port another program listens on
+
     handler = partial(H, directory=out_dir)
     srv = None
     for p in range(port, port + 10):
         try:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", p), handler); port = p; break
+            srv = Server(("127.0.0.1", p), handler); port = p; break
         except OSError:
             continue
     if srv is None:
-        sys.exit(f"Could not bind a local port near {port}.")
+        sys.exit(f"The ports {port} to {port + 9} are all in use. Close what uses them, or choose another: --port 8900")
     url = f"http://127.0.0.1:{port}/"
     print(f"Serving {page} at {url}  (Ctrl+C or close this window to stop)", flush=True)
     if open_browser: webbrowser.open(url)

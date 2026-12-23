@@ -375,6 +375,14 @@ class Server(unittest.TestCase):
         s = json.loads(self.ask("GET", "/api/status")[1])
         self.assertEqual((s["ok"], s["message"]), (False, "fmsave is too old"))
 
+    def test_a_port_in_use_is_left_alone(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            threading.Thread(target=server.serve, args=(lg.HOME, self.page, [], self.port, False), daemon=True).start()
+            for _ in range(50):
+                if "Serving" in out.getvalue(): break
+                time.sleep(0.1)
+        self.assertIn("Serving", out.getvalue()); self.assertNotIn(f"127.0.0.1:{self.port}/", out.getvalue())
+
     def test_other_sites_are_refused(self):
         self.assertEqual(self.ask("GET", "/", Host="evil.example")[0], 403)
         self.assertEqual(self.ask("POST", "/api/refresh")[0], 403)
