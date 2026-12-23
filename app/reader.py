@@ -61,7 +61,7 @@ def game_running():
 def cached():
     """Every complete read, newest first."""
     metas = [{**read_json(f), "dir": os.path.dirname(f)} for f in glob.glob(os.path.join(DATA, "save-*", "meta.json"))]
-    return sorted(metas, key=lambda m: (m["read_at"], m["dir"]), reverse=True)
+    return sorted(metas, key=lambda m: (m["read_at"], m["dir"].rsplit("-", 1)[1]), reverse=True)     # save-<club>-<time>
 
 
 def read_of(save):

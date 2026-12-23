@@ -1,5 +1,5 @@
 """Run: python -m unittest discover -s tests   (from the project folder; no game, no save and no network needed)"""
-import argparse, contextlib, http.client, io, json, os, re, shutil, socket, subprocess, sys, threading, time, unittest
+import argparse, contextlib, http.client, io, json, os, re, shutil, socket, subprocess, sys, threading, time, unittest, unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import league as lg                                              # noqa: E402  (first: it sets the paths)
@@ -109,6 +109,7 @@ class Reading(unittest.TestCase):
                 self.assertIn("Done in" if read_again else "Up to date", update())
                 self.assertEqual(reader.current()["missing"] == {}, read_again)
 
+    @unittest.mock.patch.object(reader.time, "strftime", lambda *_: "2026-12-01 12:00:00")       # all within one second
     def test_two_careers_are_kept_apart(self):
         lg.put_save("a.fm", mtime=1_000_000); update()
         lg.put_save("b.fm", club=2, mtime=2_000_000); update()
