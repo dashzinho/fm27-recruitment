@@ -265,21 +265,40 @@ class Ranking(unittest.TestCase):
         him = pool[pool.uid == uid].iloc[0]
         self.assertEqual((him.minutes_with_stats, him.has_stats), (90, False))
 
+    def page(self, prefs, js, kept=None, mode="attributes", **meta):
+        """Runs js after the page's own script, up to where it draws; kept: what the browser kept from an earlier visit."""
+        data = rep.page_data(self.df, {**self.meta, **meta}, prefs, fr.load_season(self.meta["dir"]), mode)
+        script = next(s for s in re.findall(r"<script>(.*?)</script>", text(lg.HOME, "app", "board_template.html"), re.S) if "function rank" in s)
+        script = script[:script.index("/* ---------- render ---------- */")]
+        page = "let kept = %s; const document = {getElementById: () => ({textContent: %s})}, localStorage = {getItem: () => kept, setItem: (k, v) => { kept = v; }};\n" % (
+            json.dumps(kept), json.dumps(json.dumps(data)))
+        r = subprocess.run(["node", "-"], input=page + script + "\nconsole.log(JSON.stringify(%s))" % js, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr[:800])
+        return json.loads(r.stdout), data
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_what_was_set_on_the_page_gives_way_to_changed_preferences(self):
+        kept, _ = self.page(self.prefs, "(S.age = 20, S.roles = {1: {ip: 'Full Back'}}, S.mode = 'money', save(), kept)")
+        seen = "[S.age, S.mode, Object.keys(S.roles).length]"
+        self.assertEqual(self.page(self.prefs, seen, kept)[0], [20, "money", 1])
+        self.assertEqual(self.page({**self.prefs, "max_age": 30}, seen, kept)[0], [30, "attr", 0])
+        self.assertEqual(self.page({**self.prefs, "formation": "4-4-2"}, seen, kept)[0], [26, "attr", 0])
+        self.assertEqual(self.page(self.prefs, seen, kept, club="Another")[0], [26, "attr", 0])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_a_club_in_debt(self):
+        self.assertEqual(self.page(self.prefs, "[money(-3.2), money(-0.4), money(0.4)]")[0], ["-€3.2M", "-€400K", "€400K"])
+
+    def test_the_moneyball_tab_does_not_restyle_the_whole_page(self):
+        """body gets the class "money"; a rule for ".money span" would then reach every span: stars, tags, the Update button."""
+        self.assertNotRegex(text(lg.HOME, "app", "board_template.html"), r"(?m)^\.money ")
+
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_page_ranks_like_the_command_line(self):
         """The page's own script, run on the page's own data, with the preferences it opens with."""
         prefs = {**self.prefs, "preferred_nations": {"3": "Three"}, "oop_weight": 0.3}
-        season = fr.load_season(self.meta["dir"])
         for mode, page_mode in (("attributes", "attr"), ("moneyball", "money")):
-            data = rep.page_data(self.df, self.meta, prefs, season, mode)
-            html = text(lg.HOME, "app", "board_template.html")
-            script = next(s for s in re.findall(r"<script>(.*?)</script>", html, re.S) if "function rank" in s)
-            script = script[:script.index("/* ---------- render ---------- */")]
-            page = "const document = {getElementById: () => ({textContent: %s})}, localStorage = {getItem: () => null, setItem() {}};\n" % json.dumps(json.dumps(data))
-            page += script + "\nconsole.log(JSON.stringify([S.mode, D.slots.map(s => rank(s).map(c => [c.name, score(s, c, roleOf(s))]))]))"
-            r = subprocess.run(["node", "-"], input=page, capture_output=True, text=True, encoding="utf-8")
-            self.assertEqual(r.returncode, 0, r.stderr[:800])
-            shown_mode, shown = json.loads(r.stdout)
+            (shown_mode, shown), data = self.page(prefs, "[S.mode, D.slots.map(s => rank(s).map(c => [c.name, score(s, c, roleOf(s))]))]", mode=mode)
             self.assertEqual(shown_mode, page_mode)
             labels = [s["label"] for s in data["slots"]]
             for label in dict.fromkeys(labels):
