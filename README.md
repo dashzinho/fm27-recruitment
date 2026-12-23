@@ -45,7 +45,7 @@ Copy `prefs.example.json` to `prefs.json` and change what you want; what you lea
 - **Roles**: in-possession roles and out-of-possession behaviours (Press, Track Back, Screen, Cover, ...) are attribute profiles in `app/fm27_roles.py`. They are approximations of the in-game roles (exact definitions aren't in the save) and are meant to be edited.
 - **Each position is ranked on its own**, so one player can be a target for two of them; the page tags him "Also fits".
 - **Value** is the game's valuation, not an asking price. A free agent counts as free. A player whose value the save does not hold is left out, and the page says how many were.
-- **Moneyball** uses the "overall" row of the current season: league, cup and continental matches, no friendlies or internationals. Leagues the game only simulates in outline store invented numbers (20 passes per 90 for everyone); those players count as having no stats. Early in a season, until enough candidates pass 300 minutes, the ranking falls back to stars, age and value. Stars are CA / 40 in half steps.
+- **Moneyball** uses the "overall" row of the current season: league, cup and continental matches, no friendlies or internationals. Leagues the game only simulates in outline store invented numbers (20 passes per 90 for everyone); those minutes count as having no stats. Early in a season, until enough candidates pass 300 minutes, the ranking falls back to stars, age and value. Stars are CA / 40 in half steps.
 - **Several careers**: each managed club keeps its own last read. Everything answers from the newest save, or from the last one that could be read, and then says so.
 
 ## Layout

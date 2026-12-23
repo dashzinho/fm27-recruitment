@@ -363,7 +363,7 @@ function renderDetail() {
   h += `<div class="card current"><div class="avatar">${esc(initials(p.name))}</div>
       <div><div style="color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.09em;font-weight:700">${esc(s.label)} · starter</div>
         <h2>${esc(p.name)}</h2>
-        <div class="row">${natTag(p)}<span class="tag">${p.age} yrs</span><span class="tag">${esc(p.pos)}</span>${contractTag(p)}<span class="tag">${p.value == null ? 'value unknown' : 'valued at ' + money(p.value)} · ${wage(p.wage)}</span>${isMoney() && p.mins ? `<span class="tag vio">${p.mins} min played</span>` : ''}${flags.join('')}</div></div>
+        <div class="row">${natTag(p)}<span class="tag">${p.age} yrs</span><span class="tag">${esc(p.pos)}</span>${contractTag(p)}<span class="tag">${p.value == null ? 'value unknown' : 'valued at ' + money(p.value)} · ${wage(p.wage)}</span>${isMoney() && p.mins ? `<span class="tag vio">${p.mins} min with stats</span>` : ''}${flags.join('')}</div></div>
       <div class="rate">${dials}</div></div>`;
 
   if (!isMoney()) {

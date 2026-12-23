@@ -183,8 +183,8 @@ def money_candidates(df, slot, prefs, xi_uids, club_uid, season, scored):
     target, mprefs = slot["starter"], prefs["moneyball"]
     pool = pool_for(df, slot, prefs, xi_uids, club_uid)
     pool = pool[pool.ability_current >= target.ability_current - 40]          # at most ~1 star below the starter
-    pool = pool.join(scored[slot["group"]][["prod"]], on="uid").join(season[["minutes"]], on="uid")
-    minutes = pool.minutes.fillna(0)
+    pool = pool.join(scored[slot["group"]][["prod"]], on="uid").join(season[["minutes_with_stats"]], on="uid")
+    minutes = pool.minutes_with_stats.fillna(0)
     ca_s = pool.ability_current.map(mb.stars); pa_s = pool.ability_potential.map(mb.stars)
     cur_s = mb.stars(target.ability_current)
     star_t = ((ca_s - (cur_s - 1.0)) / 2.0).clip(0, 1) * 0.5 + ((pa_s - 3.0) / 2.0).clip(0, 1) * 0.5
@@ -196,7 +196,7 @@ def money_candidates(df, slot, prefs, xi_uids, club_uid, season, scored):
     base_stars = 45 * star_t + 15 * age_t + 25 * afford                        # stars-only fallback (no data)
     mbase = np.where(has, base_stats, base_stars * 0.8) if use_stats else base_stars
     pref = np.array(preferred(pool, prefs), dtype=bool)
-    return pool.assign(minutes=minutes, mbase=mbase, has_stats=has, pref=pref, score=mbase + prefs["nation_bonus"] * pref), use_stats
+    return pool.assign(minutes_with_stats=minutes, mbase=mbase, has_stats=has, pref=pref, score=mbase + prefs["nation_bonus"] * pref), use_stats
 
 
 def shortlist(pool, prefs):
@@ -237,7 +237,7 @@ def targets(df, meta, prefs, label, mode, top):
         best, _, r["left_out_no_price"] = shortlist(pool, prefs)
         r["targets"] = []
         for _, p in best.head(top).iterrows():
-            extra = ({"production": round(p["prod"]) if p.has_stats else None, "minutes": int(p.minutes)} if mode == "moneyball"
+            extra = ({"production": round(p["prod"]) if p.has_stats else None, "minutes_with_stats": int(p.minutes_with_stats)} if mode == "moneyball"
                      else {"match": round(p.match)})
             r["targets"].append({**fr.row(p), "score": round(p.score), **extra})
         out.append(r)
@@ -285,7 +285,7 @@ def page_data(df, meta, prefs, season, mode):
         money_note = "This save's season stats could not be read"
     else:
         scored = score_season(df, season, prefs)
-        n = int((season.average_rating.notna() & (season.minutes >= mprefs["min_minutes"])).sum())
+        n = int((season.average_rating.notna() & (season.minutes_with_stats >= mprefs["min_minutes"])).sum())
         money_note = f"{n:,} players have at least {mprefs['min_minutes']} minutes of stats this season"
 
     def embedded(pool):
@@ -305,12 +305,12 @@ def page_data(df, meta, prefs, season, mode):
             rows, munpriced = embedded(pool)
             for _, c in rows.iterrows():
                 rating = season.average_rating.get(c.uid)
-                mcands.append({**mini_player(c), "mins": int(c.minutes), "prod": None if pd.isna(c["prod"]) else round(c["prod"], 1),
+                mcands.append({**mini_player(c), "mins": int(c.minutes_with_stats), "prod": None if pd.isna(c["prod"]) else round(c["prod"], 1),
                                "rating": None if pd.isna(rating) else round(rating, 2), "has": bool(c.has_stats), "mbase": round(c.mbase, 3),
                                "stats": stat_pack(c.uid, scored[group], season, group), "pref": bool(c.pref)})
             if t.uid in season.index:
                 prod = scored[group].at[t.uid, "prod"]
-                player.update(mins=int(season.at[t.uid, "minutes"]), prod=None if pd.isna(prod) else round(prod, 1),
+                player.update(mins=int(season.at[t.uid, "minutes_with_stats"]), prod=None if pd.isna(prod) else round(prod, 1),
                               stats=stat_pack(t.uid, scored[group], season, group))
         out_slots.append({"i": s["i"], "label": s["label"], "x": s["x"], "y": s["y"], "group": group,
                           "player": player, "cands": cands, "mcands": mcands, "attr_names": attrs,

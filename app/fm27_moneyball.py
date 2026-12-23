@@ -48,14 +48,17 @@ COLUMNS = ["player_uid", "kind", "minutes", "possession_won", *RATES]
 
 
 def season_totals(d):
-    """One row per player: minutes and rates over his clubs this season. What the save does not hold stays empty."""
+    """One row per player: minutes and rates over his clubs this season. What the save does not hold stays empty.
+    minutes is all he played; minutes_with_stats is the part the rates come from, and so the size of the sample."""
     d = d[d.kind == "overall"].set_index("player_uid")
     # Leagues the game only simulates in outline store invented numbers (20 passes per 90 for everyone, ratings near 7.2)
-    # and a zero for what was not counted, the ball won included. Those players keep their minutes and get no rates.
-    rates = d[RATES].astype(float).where(d.possession_won > 0)
+    # and a zero for what was not counted, the ball won included. Those minutes count as played and give no rates.
+    real = d.possession_won > 0
+    rates = d[RATES].astype(float).where(real)
     played = rates.notna().mul(d.minutes, axis=0)
     out = (rates.mul(d.minutes, axis=0).groupby(level=0).sum() / played.groupby(level=0).sum()).round(4)
     out.insert(0, "minutes", d.minutes.groupby(level=0).sum())
+    out.insert(1, "minutes_with_stats", d.minutes.where(real, 0).groupby(level=0).sum())
     return out
 
 
@@ -67,7 +70,7 @@ def stars(v):
 def score_group(stats, players, group, min_minutes, shrink_k):
     """stats: season_totals, indexed by uid; players: df with uid + group. Returns a DataFrame indexed by uid
     with prod (0-100, shrunk) and pct_<metric>."""
-    peers = stats[stats.index.isin(players[players.group == group].uid) & (stats.minutes >= min_minutes)]
+    peers = stats[stats.index.isin(players[players.group == group].uid) & (stats.minutes_with_stats >= min_minutes)]
     res = pd.DataFrame(index=stats.index)
     wsum = np.zeros(len(res)); acc = np.zeros(len(res))
     for key, label, hib, w, fmt in METRICS[group]:
@@ -82,5 +85,5 @@ def score_group(stats, players, group, min_minutes, shrink_k):
         ok = ~np.isnan(pct)
         acc += np.where(ok, pct, 0) * w; wsum += np.where(ok, w, 0)
     comp = np.where(wsum > 0, acc / np.maximum(wsum, 1e-9), np.nan)
-    res["prod"] = 50 + (comp - 50) * (stats.minutes / (stats.minutes + shrink_k))
+    res["prod"] = 50 + (comp - 50) * (stats.minutes_with_stats / (stats.minutes_with_stats + shrink_k))
     return res

@@ -117,6 +117,15 @@ class SeasonStats(unittest.TestCase):
         self.assertEqual(t.minutes[1], 2000)
         self.assertTrue(t[mb.RATES].loc[1].isna().all())
 
+    def test_outline_minutes_do_not_make_a_small_sample_bigger(self):
+        g, rows = mb.POS_GROUP["stc"], [lg.season_row(i) for i in range(30)]
+        real = lg.season_row(99, 90, **{c: 5 for c in mb.RATES})
+        groups = pd.DataFrame({"uid": [*range(30), 99], "group": g})
+        alone = self.totals(*rows, real)
+        moved = self.totals(*rows, real, lg.season_row(99, 2000, possession_won=0))
+        self.assertEqual((moved.minutes[99], moved.minutes_with_stats[99]), (2090, 90))
+        pd.testing.assert_frame_equal(mb.score_group(moved, groups, g, 900, 900), mb.score_group(alone, groups, g, 900, 900))
+
     def test_a_full_back_is_not_ranked_among_centre_backs(self):
         rows = [lg.season_row(i, headers_won_per_90=8.0 if i < 30 else 1.0 + i / 1000) for i in range(60)]
         groups = pd.DataFrame({"uid": range(60), "group": [mb.POS_GROUP["dc"]] * 30 + [mb.POS_GROUP["dl"]] * 30})
@@ -183,7 +192,17 @@ class Ranking(unittest.TestCase):
     def test_moneyball_ranks_on_this_seasons_stats(self):
         r = rep.targets(self.df, self.meta, self.prefs, "ST", "moneyball", 5)
         self.assertTrue(r["slots"][0]["ranked_on_stats"]); self.assertIn("hidden", r["ability_note"])
-        self.assertEqual(r["slots"][0]["targets"][0]["minutes"], 1800)
+        self.assertEqual(r["slots"][0]["targets"][0]["minutes_with_stats"], 1800)
+
+    def test_moneyball_ignores_the_production_of_a_few_real_minutes(self):
+        uid = int(self.df[self.df.name == self.names(mode="moneyball")[0]].iloc[0].uid)
+        season = [lg.season_row(p["uid"]) for p in lg.league(60) if p["uid"] != uid]
+        season += [lg.season_row(uid, 90, **{c: 5 for c in mb.RATES}), lg.season_row(uid, 2000, possession_won=0)]
+        season = mb.season_totals(pd.DataFrame(season, columns=mb.COLUMNS))
+        striker = rep.lineup(self.df, self.meta, self.prefs)["slots"][10]
+        pool, _ = rep.money_candidates(self.df, striker, self.prefs, [], self.meta["club_uid"], season, rep.score_season(self.df, season, self.prefs))
+        him = pool[pool.uid == uid].iloc[0]
+        self.assertEqual((him.minutes_with_stats, him.has_stats), (90, False))
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_page_ranks_like_the_command_line(self):
