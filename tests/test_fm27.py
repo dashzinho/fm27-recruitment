@@ -76,6 +76,15 @@ class Reading(unittest.TestCase):
         self.assertIn("without player-season-stats", update())
         with self.assertRaisesRegex(Problem, "season stats"): rep.targets(*loaded(), "ST", "moneyball", 5)
 
+    def test_a_table_that_failed_is_read_again_when_that_can_help(self):
+        for code, version, read_again in ((1, "99.0", True), (3, "99.1", True), (3, "99.0", False)):
+            with self.subTest(code=code, version=version):
+                lg.fresh(); lg.put_save(); lg.fail({"player-season-stats": [code, "check failed"]}); update()
+                self.assertEqual(list(reader.current()["missing"]), ["player-season-stats"])
+                lg.fail({}); lg.fmsave_is(version)
+                self.assertIn("Done in" if read_again else "Up to date", update())
+                self.assertEqual(reader.current()["missing"] == {}, read_again)
+
     def test_two_careers_are_kept_apart(self):
         lg.put_save("a.fm", mtime=1_000_000); update()
         lg.put_save("b.fm", club=2, mtime=2_000_000); update()

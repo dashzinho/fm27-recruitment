@@ -15,6 +15,10 @@ SAVE_DIRS = [r"~\Documents\Sports Interactive\Football Manager 27\games",
 LAST_ERROR = os.path.join(DATA, "last_error.json")
 
 
+class UnknownLayout(Problem):
+    """This fmsave cannot read the save and never will; a newer one may."""
+
+
 def newest_save(path=None):
     if path:
         if not os.path.isfile(path): raise Problem(f"There is no save at {path}")
@@ -64,6 +68,11 @@ def read_of(save):
     return next((m for m in cached() if m["save"] == sig), None)
 
 
+def worth_reading_again(meta):
+    """A table is missing, and the same save may give it now: fmsave changed, or it was not fmsave's fault."""
+    return bool(meta["missing"]) and (meta["may_pass"] or meta["fmsave"] != fmsave_version())
+
+
 def current():
     """What to answer from: the newest save if it was read, else the last good read marked stale."""
     try: found = read_of(newest_save())
@@ -85,8 +94,8 @@ def _fmsave(build, *args):
         return r.stdout
     said = (r.stderr.strip().splitlines() or ["no message"])[-1].removeprefix("fmsave: error: ")
     if r.returncode == 3:                                        # fmsave: not a save it knows, or a check failed
-        raise Problem(f"fmsave {fmsave_version()} cannot read this save (game build {build or 'unknown'}: {said}). "
-                      f"The game was probably updated. Try a newer fmsave: {upgrade_command()}")
+        raise UnknownLayout(f"fmsave {fmsave_version()} cannot read this save (game build {build or 'unknown'}: {said}). "
+                            f"The game was probably updated. Try a newer fmsave: {upgrade_command()}")
     raise Problem(f"The save could not be read to the end ({said}). If the game is saving, wait a moment and update again.")
 
 
@@ -118,16 +127,17 @@ def _read_into(work, save):
     table("players", "--all", fr.COLUMNS)
     missing = {}                                                 # the board works without these two, and says so
     try: table("player-match-stats", "--managed-club", ["player_uid", "date", "minutes", "rating"])
-    except Problem as e: missing["player-match-stats"] = str(e)
+    except Problem as e: missing["player-match-stats"] = e
     try:
         stats = table("player-season-stats", "--all", mb.COLUMNS)
         mb.season_totals(pd.read_csv(stats, low_memory=False)).to_csv(stats)
-    except Problem as e: missing["player-season-stats"] = str(e)
+    except Problem as e: missing["player-season-stats"] = e
     os.remove(copy)
     return {"save": before, "save_name": os.path.basename(save), "game_date": info["game_date"], "build": info["build"],
             "fmsave": fmsave_version(), "read_at": time.strftime("%Y-%m-%d %H:%M:%S"), "club_uid": club["club_uid"],
             "club": club["club_short_name"], "manager": club["manager_name"], "balance": club["balance"],
-            "scouting_left": club["scouting_budget_remaining"], "missing": missing}
+            "scouting_left": club["scouting_budget_remaining"], "missing": {table: str(e) for table, e in missing.items()},
+            "may_pass": any(not isinstance(e, UnknownLayout) for e in missing.values())}
 
 
 def read(save):

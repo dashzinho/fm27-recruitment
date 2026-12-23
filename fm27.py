@@ -69,6 +69,7 @@ def update(a):
     """Read the save if it is new, and build the board if anything it depends on changed."""
     save = reader.newest_save(a.save)
     meta = None if a.force else reader.read_of(save)
+    if meta and reader.worth_reading_again(meta): meta = None
     code = signature(*sorted(os.path.join(APP, f) for f in os.listdir(APP) if f.endswith((".py", ".html"))))
     now = {"save": reader.signature(save), "code": code, "prefs": signature(DEFAULTS, PREFS), "mode": a.mode}
     state = load_state()
